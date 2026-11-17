@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_header.dart';
 import '../../widgets/blur_background.dart';
@@ -15,15 +16,23 @@ class KalenderScreen extends StatefulWidget {
 }
 
 class _KalenderScreenState extends State<KalenderScreen> {
-  // Menggunakan DateTime sekarang (Real-time)
   late DateTime _currentDate;
   final DateTime _today = DateTime.now();
+
+  bool _isLoading = false;
+  String? _loadError;
+  int? _selectedDay;
+  StudentCalendarAttendanceResult? _calendarResult;
+  List<CalendarEventModel> _monthEvents = const [];
+  List<AnnouncementModel> _announcements = const [];
 
   @override
   void initState() {
     super.initState();
-    // Set bulan awal ke bulan saat ini
     _currentDate = DateTime(_today.year, _today.month);
+    if (AuthService.instance.isAuthenticated) {
+      _loadCalendarAndAnnouncements();
+    }
   }
 
   static const _monthNames = [
@@ -41,23 +50,101 @@ class _KalenderScreenState extends State<KalenderScreen> {
     'Desember',
   ];
 
+  static const _shortMonths = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+
   String get _monthLabel =>
       '${_monthNames[_currentDate.month - 1]} ${_currentDate.year}';
+
+  String get _monthKey =>
+      '${_currentDate.year}-${_currentDate.month.toString().padLeft(2, '0')}';
+
   int get _daysInMonth =>
       DateTime(_currentDate.year, _currentDate.month + 1, 0).day;
+
   int get _firstWeekday =>
       DateTime(_currentDate.year, _currentDate.month, 1).weekday;
+
+  String _dateKeyForDay(int day) {
+    final m = _currentDate.month.toString().padLeft(2, '0');
+    final d = day.toString().padLeft(2, '0');
+    return '${_currentDate.year}-$m-$d';
+  }
+
+  String _formatDate(String ymd) {
+    final dt = DateTime.tryParse(ymd);
+    if (dt == null) return ymd;
+    return '${dt.day} ${_shortMonths[dt.month - 1]} ${dt.year}';
+  }
+
+  Future<void> _loadCalendarAndAnnouncements() async {
+    if (!AuthService.instance.isAuthenticated) return;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    try {
+      final results = await Future.wait<Object>([
+        AuthService.instance.fetchCalendarAttendance(month: _monthKey),
+        AuthService.instance.fetchCalendarEvents(month: _monthKey),
+        AuthService.instance.fetchAnnouncements(),
+      ]);
+      if (!mounted) return;
+      final cal = results[0] as StudentCalendarAttendanceResult;
+      final events = results[1] as List<CalendarEventModel>;
+      final announcements = results[2] as List<AnnouncementModel>;
+      setState(() {
+        _calendarResult = cal;
+        _monthEvents = events.isNotEmpty ? events : cal.events;
+        _announcements = announcements;
+      });
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      setState(() => _loadError = err.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadError = 'Gagal memuat kalender & pengumuman.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
 
   void _prevMonth() {
     setState(() {
       _currentDate = DateTime(_currentDate.year, _currentDate.month - 1);
+      _selectedDay = null;
     });
+    _loadCalendarAndAnnouncements();
   }
 
   void _nextMonth() {
     setState(() {
       _currentDate = DateTime(_currentDate.year, _currentDate.month + 1);
+      _selectedDay = null;
     });
+    _loadCalendarAndAnnouncements();
+  }
+
+  Map<String, CalendarDayMarkModel> get _marksByDate {
+    final map = <String, CalendarDayMarkModel>{};
+    for (final mark in _calendarResult?.calendarMarks ?? const []) {
+      map[mark.date] = mark;
+    }
+    return map;
   }
 
   @override
@@ -65,26 +152,38 @@ class _KalenderScreenState extends State<KalenderScreen> {
     return BlurBackground(
       child: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AppHeader(
-                title: 'M-Class',
-                subtitle: 'Kalender',
-                onBack: widget.onBackToHome,
-                notificationFromTabIndex: 2,
-              ),
-              const SizedBox(height: 14),
-              _buildMonthSwitcher(),
-              const SizedBox(height: 14),
-              _buildStatRow(),
-              const SizedBox(height: 14),
-              _buildCalendarCard(),
-              const SizedBox(height: 20),
-              _buildPengumumanSection(),
-            ],
+        child: RefreshIndicator(
+          onRefresh: _loadCalendarAndAnnouncements,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppHeader(
+                  title: 'M-Class',
+                  subtitle: 'Kalender',
+                  onBack: widget.onBackToHome,
+                  notificationFromTabIndex: 2,
+                ),
+                const SizedBox(height: 14),
+                _buildMonthSwitcher(),
+                const SizedBox(height: 14),
+                _buildStatRow(),
+                const SizedBox(height: 14),
+                _buildCalendarCard(),
+                if (_selectedDay != null) ...[
+                  const SizedBox(height: 12),
+                  _buildSelectedDayDetail(_selectedDay!),
+                ],
+                if (_monthEvents.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _buildAgendaSection(),
+                ],
+                const SizedBox(height: 20),
+                _buildPengumumanSection(),
+              ],
+            ),
           ),
         ),
       ),
@@ -150,15 +249,30 @@ class _KalenderScreenState extends State<KalenderScreen> {
   }
 
   Widget _buildStatRow() {
+    final isAuth = AuthService.instance.isAuthenticated;
+    final cal = _calendarResult;
+    final hadirVal = isAuth
+        ? '${(cal?.summary.hadir ?? 0) + (cal?.summary.terlambat ?? 0)}'
+        : '20';
+    final izinVal = isAuth
+        ? '${(cal?.summary.izin ?? 0) + (cal?.summary.sakit ?? 0)}'
+        : '2';
+    final liburVal = isAuth
+        ? '${_monthEvents.where((e) => e.category == 'holiday').length}'
+        : '3';
+    final agendaVal = isAuth
+        ? '${_monthEvents.where((e) => e.category != 'holiday').length}'
+        : '0';
+
     return Row(
       children: [
         Expanded(
-          child: _statPill('20', 'Hadir', AppColors.hadirBg, AppColors.hadir),
+          child: _statPill(hadirVal, 'Hadir', AppColors.hadirBg, AppColors.hadir),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: _statPill(
-            '2',
+            izinVal,
             'Izin/Sakit',
             AppColors.izinBg,
             const Color(0xFF8B5A0F),
@@ -166,11 +280,16 @@ class _KalenderScreenState extends State<KalenderScreen> {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: _statPill('3', 'Libur', AppColors.liburBg, AppColors.libur),
+          child: _statPill(liburVal, 'Libur', AppColors.liburBg, AppColors.libur),
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: _statPill('0', 'Agenda', AppColors.hadirBg, AppColors.hadir),
+          child: _statPill(
+            agendaVal,
+            'Agenda',
+            AppColors.primarySoft,
+            AppColors.primary,
+          ),
         ),
       ],
     );
@@ -213,6 +332,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
     final leadingEmpty = _firstWeekday - 1;
     final totalCells = leadingEmpty + _daysInMonth;
     final totalRows = (totalCells / 7).ceil();
+    final marks = _marksByDate;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -229,6 +349,11 @@ class _KalenderScreenState extends State<KalenderScreen> {
       ),
       child: Column(
         children: [
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
           Row(
             children: ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
                 .map(
@@ -260,7 +385,8 @@ class _KalenderScreenState extends State<KalenderScreen> {
                   if (day < 1 || day > _daysInMonth) {
                     return const Expanded(child: SizedBox(height: 40));
                   }
-                  return Expanded(child: _buildDayCell(day));
+                  final mark = marks[_dateKeyForDay(day)];
+                  return Expanded(child: _buildDayCell(day, mark));
                 }),
               ),
             );
@@ -288,53 +414,271 @@ class _KalenderScreenState extends State<KalenderScreen> {
     );
   }
 
-  Widget _buildDayCell(int day) {
-    // Cek apakah ini hari ini (berdasarkan real-time)
+  Widget _buildDayCell(int day, CalendarDayMarkModel? mark) {
     final isToday =
         _currentDate.year == _today.year &&
         _currentDate.month == _today.month &&
         day == _today.day;
+    final isSelected = _selectedDay == day;
 
     final weekdayCol = (day + _firstWeekday - 2) % 7;
     final isWeekend = weekdayCol == 5 || weekdayCol == 6;
 
-    final Color dotColor = isWeekend
-        ? AppColors.libur
-        : (day % 7 == 0 || day % 11 == 0 ? AppColors.izin : AppColors.hadir);
+    Color? dotColor;
+    bool isHolidayDay = isWeekend;
+
+    if (AuthService.instance.isAuthenticated && mark != null) {
+      isHolidayDay = mark.isHoliday || !mark.isSchoolDay;
+      switch (mark.attendanceStatus) {
+        case 'hadir':
+          dotColor = AppColors.hadir;
+        case 'terlambat':
+          dotColor = const Color(0xFFB45309);
+        case 'izin':
+        case 'sakit':
+          dotColor = AppColors.izin;
+        case 'alpa':
+          dotColor = AppColors.error;
+        default:
+          if (mark.isHoliday) {
+            dotColor = AppColors.libur;
+          } else if (mark.eventTitles.isNotEmpty) {
+            dotColor = AppColors.primary;
+          }
+      }
+      if (mark.eventTitles.isNotEmpty && dotColor == null) {
+        dotColor = AppColors.primary;
+      }
+    } else if (!AuthService.instance.isAuthenticated) {
+      dotColor = isWeekend
+          ? AppColors.libur
+          : (day % 7 == 0 || day % 11 == 0 ? AppColors.izin : AppColors.hadir);
+    }
+
+    return GestureDetector(
+      onTap: () => setState(() {
+        _selectedDay = _selectedDay == day ? null : day;
+      }),
+      child: Container(
+        height: 40,
+        margin: const EdgeInsets.symmetric(horizontal: 1),
+        decoration: BoxDecoration(
+          color: isToday
+              ? AppColors.primary
+              : isSelected
+              ? AppColors.primarySoft
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: isSelected && !isToday
+              ? Border.all(color: AppColors.primary, width: 1.5)
+              : null,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              '$day',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isToday || isSelected
+                    ? FontWeight.w800
+                    : FontWeight.w600,
+                color: isToday
+                    ? Colors.white
+                    : isHolidayDay
+                    ? AppColors.libur
+                    : AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (dotColor != null)
+                  Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isToday ? Colors.white : dotColor,
+                    ),
+                  ),
+                if (mark != null &&
+                    mark.eventTitles.isNotEmpty &&
+                    dotColor != AppColors.primary) ...[
+                  const SizedBox(width: 2),
+                  Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isToday ? Colors.white : AppColors.primary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectedDayDetail(int day) {
+    final dateKey = _dateKeyForDay(day);
+    final mark = _marksByDate[dateKey];
+    final statusLabel = switch (mark?.attendanceStatus) {
+      'hadir' => 'Tepat Waktu',
+      'terlambat' => 'Terlambat',
+      'izin' => 'Izin',
+      'sakit' => 'Sakit',
+      'alpa' => 'Tanpa Keterangan',
+      'belum_presensi' => 'Belum Presensi',
+      _ => (mark?.isHoliday == true || mark?.isSchoolDay == false)
+          ? 'Hari Libur'
+          : 'Tidak ada catatan presensi',
+    };
 
     return Container(
-      height: 40,
-      margin: const EdgeInsets.symmetric(horizontal: 1),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isToday ? AppColors.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
       ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '$day',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-              color: isToday
-                  ? Colors.white
-                  : isWeekend
-                  ? AppColors.libur
-                  : AppColors.textPrimary,
+            _formatDate(dateKey),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
             ),
           ),
-          const SizedBox(height: 2),
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isToday ? Colors.white : dotColor,
+          const SizedBox(height: 4),
+          Text(
+            'Status Kehadiran: $statusLabel',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.primary,
             ),
           ),
+          if (mark != null && mark.eventTitles.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            ...mark.eventTitles.map(
+              (title) => Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.event_note,
+                      size: 13,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildAgendaSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.event_available, size: 18, color: AppColors.primary),
+            SizedBox(width: 8),
+            Text(
+              'Agenda & Hari Libur Bulan Ini',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ..._monthEvents.map((ev) {
+          final isHoliday = ev.category == 'holiday';
+          final color = isHoliday ? AppColors.libur : AppColors.primary;
+          final bg = isHoliday ? AppColors.liburBg : AppColors.primarySoft;
+          final range = ev.endDate != null && ev.endDate != ev.eventDate
+              ? '${_formatDate(ev.eventDate)} - ${_formatDate(ev.endDate!)}'
+              : _formatDate(ev.eventDate);
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    ev.categoryLabel,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ev.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        range,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
@@ -360,7 +704,24 @@ class _KalenderScreenState extends State<KalenderScreen> {
     );
   }
 
+  (Color, Color) _tagStyle(String category) {
+    switch (category) {
+      case 'holiday':
+        return (AppColors.libur, AppColors.liburBg);
+      case 'important':
+        return (AppColors.error, const Color(0xFFFEE2E2));
+      case 'achievement':
+        return (AppColors.hadir, AppColors.hadirBg);
+      case 'activity':
+        return (const Color(0xFF8B5A0F), AppColors.sakitBg);
+      default:
+        return (AppColors.primary, AppColors.primarySoft);
+    }
+  }
+
   Widget _buildPengumumanSection() {
+    final isAuth = AuthService.instance.isAuthenticated;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -388,9 +749,11 @@ class _KalenderScreenState extends State<KalenderScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: const Text(
-                '3 Pengumuman Baru',
-                style: TextStyle(
+              child: Text(
+                isAuth
+                    ? '${_announcements.length} Pengumuman'
+                    : '2 Pengumuman Baru',
+                style: const TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
                   color: AppColors.primary,
@@ -400,39 +763,119 @@ class _KalenderScreenState extends State<KalenderScreen> {
           ],
         ),
         const SizedBox(height: 12),
+        if (isAuth) ...[
+          if (_isLoading && _announcements.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_loadError != null && _announcements.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    _loadError!,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: _loadCalendarAndAnnouncements,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Muat Ulang'),
+                  ),
+                ],
+              ),
+            )
+          else if (_announcements.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Center(
+                child: Text(
+                  'Belum ada pengumuman sekolah saat ini.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            )
+          else
+            ..._announcements.map((item) {
+              final (tagColor, tagBg) = _tagStyle(item.category);
+              final startDate = _formatDate(item.publishDate);
+              final endDate =
+                  item.endDate != null && item.endDate!.isNotEmpty
+                  ? _formatDate(item.endDate!)
+                  : null;
+              final subtitle = endDate != null && endDate != startDate
+                  ? 'Pelaksanaan: $startDate - $endDate'
+                  : 'Tanggal: $startDate';
+              final source = item.audience == 'semua'
+                  ? 'Sekolah (Semua Warga Sekolah)'
+                  : 'Sekolah (Target: ${item.audience})';
 
-        // Pengumuman 1
-        _buildPengumumanCard(
-          context,
-          tag: 'Libur Nasional',
-          tagColor: AppColors.libur,
-          tagBg: AppColors.liburBg,
-          date: '22 Mar 2026',
-          title: 'Libur Bersama Awal Ramadhan 1446 H',
-          subtitle: 'Pelaksanaan: 29 - 31 Maret 2026',
-          body: 'Seluruh kegiatan belajar mengajar tatap muka ditiadakan. Siswa diimbau memanfaatkan waktu untuk belajar mandiri di rumah masing-masing.',
-          source: 'Kesiswaan & Kurikulum',
-        ),
-        const SizedBox(height: 12),
-
-        // Pengumuman 2
-        _buildPengumumanCard(
-          context,
-          tag: 'Akademik',
-          tagColor: AppColors.primary,
-          tagBg: AppColors.primarySoft,
-          date: '20 Mar 2026',
-          title: 'Penilaian Tengah Semester (PTS) Genap',
-          subtitle: 'Mulai: 10 April 2026',
-          body: 'Syarat Keikutsertaan: Presensi wajib minimal 90% dan bebas tanggungan administrasi. Jadwal ujian per mata pelajaran dapat diakses melalui portal siswa.',
-          source: 'Waka Kurikulum',
-        ),
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _buildPengumumanCard(
+                  context,
+                  announcementId: item.id,
+                  tag: item.categoryLabel,
+                  tagColor: tagColor,
+                  tagBg: tagBg,
+                  date: startDate,
+                  title: item.title,
+                  subtitle: subtitle,
+                  body: item.description,
+                  source: source,
+                ),
+              );
+            }),
+        ] else ...[
+          _buildPengumumanCard(
+            context,
+            tag: 'Libur Nasional',
+            tagColor: AppColors.libur,
+            tagBg: AppColors.liburBg,
+            date: '22 Mar 2026',
+            title: 'Libur Bersama Awal Ramadhan 1446 H',
+            subtitle: 'Pelaksanaan: 29 - 31 Maret 2026',
+            body:
+                'Seluruh kegiatan belajar mengajar tatap muka ditiadakan. Siswa diimbau memanfaatkan waktu untuk belajar mandiri di rumah masing-masing.',
+            source: 'Kesiswaan & Kurikulum',
+          ),
+          const SizedBox(height: 12),
+          _buildPengumumanCard(
+            context,
+            tag: 'Akademik',
+            tagColor: AppColors.primary,
+            tagBg: AppColors.primarySoft,
+            date: '20 Mar 2026',
+            title: 'Penilaian Tengah Semester (PTS) Genap',
+            subtitle: 'Mulai: 10 April 2026',
+            body:
+                'Syarat Keikutsertaan: Presensi wajib minimal 90% dan bebas tanggungan administrasi. Jadwal ujian per mata pelajaran dapat diakses melalui portal siswa.',
+            source: 'Waka Kurikulum',
+          ),
+        ],
       ],
     );
   }
 
   Widget _buildPengumumanCard(
     BuildContext context, {
+    int? announcementId,
     required String tag,
     required Color tagColor,
     required Color tagBg,
@@ -448,6 +891,7 @@ class _KalenderScreenState extends State<KalenderScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => PengumumanDetailScreen(
+              announcementId: announcementId,
               tag: tag,
               tagColor: tagColor,
               tagBg: tagBg,
@@ -476,7 +920,6 @@ class _KalenderScreenState extends State<KalenderScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Baris Tag dan Tanggal
             Row(
               children: [
                 Container(
@@ -515,8 +958,6 @@ class _KalenderScreenState extends State<KalenderScreen> {
               ],
             ),
             const SizedBox(height: 12),
-
-            // Judul Pengumuman (Tampil di depan)
             Text(
               title,
               style: const TextStyle(
@@ -527,8 +968,6 @@ class _KalenderScreenState extends State<KalenderScreen> {
               ),
             ),
             const SizedBox(height: 8),
-
-            // Subtitle
             Row(
               children: [
                 const Icon(
@@ -537,19 +976,19 @@ class _KalenderScreenState extends State<KalenderScreen> {
                   color: AppColors.primary,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
+                Expanded(
+                  child: Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 14),
-
-            // Tombol Baca Selengkapnya
             Row(
               children: [
                 const Icon(

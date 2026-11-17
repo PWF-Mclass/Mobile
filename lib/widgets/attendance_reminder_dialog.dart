@@ -1,18 +1,48 @@
 import 'package:flutter/material.dart';
-import '../utils/colors.dart';
 
-// Menampilkan dialog peringatan terlambat (auto muncul kalau belum absen).
-Future<void> showAttendanceReminderDialog(BuildContext context) async {
-  await showDialog(
+import '../models/student_profile.dart';
+import '../services/auth_service.dart';
+import '../utils/colors.dart';
+import 'app_snackbar.dart';
+
+/// Menampilkan dialog keterlambatan (`US-12` — `PATCH /api/attendance/:id/late-reason`).
+Future<bool> showAttendanceReminderDialog(
+  BuildContext context, {
+  int? recordId,
+  String? checkInTimeWib,
+  String? lateAfterTimeWib,
+  int? lateMinutes,
+  String? guardianName,
+}) async {
+  final submitted = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    barrierColor: AppColors.primary.withValues(alpha: 0.25),  // ← hijau transparan
-    builder: (context) => const _AttendanceReminderDialog(),
+    barrierColor: AppColors.primary.withValues(alpha: 0.25),
+    builder: (context) => _AttendanceReminderDialog(
+      recordId: recordId,
+      checkInTimeWib: checkInTimeWib ?? '07.28',
+      lateAfterTimeWib: lateAfterTimeWib ?? '07.15',
+      lateMinutes: lateMinutes ?? 13,
+      guardianName: guardianName,
+    ),
   );
+  return submitted ?? false;
 }
 
 class _AttendanceReminderDialog extends StatefulWidget {
-  const _AttendanceReminderDialog();
+  const _AttendanceReminderDialog({
+    this.recordId,
+    required this.checkInTimeWib,
+    required this.lateAfterTimeWib,
+    required this.lateMinutes,
+    this.guardianName,
+  });
+
+  final int? recordId;
+  final String checkInTimeWib;
+  final String lateAfterTimeWib;
+  final int lateMinutes;
+  final String? guardianName;
 
   @override
   State<_AttendanceReminderDialog> createState() =>
@@ -21,15 +51,72 @@ class _AttendanceReminderDialog extends StatefulWidget {
 
 class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
   int _selectedReason = 0;
-  final _reasons = [
-    'Macet Lalu Lintas',
-    'Kendala Kendaraan',
-    'Keperluan Keluarga',
-    'Lainnya',
+  bool _isSubmitting = false;
+  final _noteController = TextEditingController();
+
+  static const _reasonItems = [
+    (code: 'macet', label: 'Macet Lalu Lintas'),
+    (code: 'kendala_kendaraan', label: 'Kendala Kendaraan'),
+    (code: 'keperluan_keluarga', label: 'Keperluan Keluarga'),
+    (code: 'lainnya', label: 'Lainnya'),
   ];
 
   @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitReason() async {
+    if (_isSubmitting) return;
+    final selected = _reasonItems[_selectedReason];
+    final recordId =
+        widget.recordId ?? AuthService.instance.todayAttendance?.recordId;
+
+    if (recordId != null &&
+        recordId > 0 &&
+        AuthService.instance.isAuthenticated) {
+      setState(() => _isSubmitting = true);
+      try {
+        await AuthService.instance.submitLateReason(
+          recordId: recordId,
+          reason: selected.code,
+          note: _noteController.text.trim(),
+        );
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        AppSnackBar.show(context, 'Alasan keterlambatan berhasil disimpan.');
+        Navigator.pop(context, true);
+        return;
+      } on ApiException catch (error) {
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        AppSnackBar.show(context, error.message, isError: true);
+        return;
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        AppSnackBar.show(
+          context,
+          'Gagal menyimpan alasan terlambat: $error',
+          isError: true,
+        );
+        return;
+      }
+    }
+
+    Navigator.pop(context, true);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final guardianDisplay =
+        (widget.guardianName != null && widget.guardianName!.trim().isNotEmpty)
+        ? widget.guardianName!
+        : (StudentProfile.instance.guardianName.isNotEmpty
+              ? StudentProfile.instance.guardianName
+              : 'Wali Murid');
+
     return Dialog(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
@@ -43,22 +130,25 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Tombol close
               Align(
                 alignment: Alignment.topRight,
                 child: GestureDetector(
-                  onTap: () => Navigator.pop(context),
+                  onTap: _isSubmitting
+                      ? null
+                      : () => Navigator.pop(context, false),
                   child: const Padding(
                     padding: EdgeInsets.all(4),
-                    child: Icon(Icons.close,
-                        color: AppColors.textPrimary, size: 22),
+                    child: Icon(
+                      Icons.close,
+                      color: AppColors.textPrimary,
+                      size: 22,
+                    ),
                   ),
                 ),
               ),
 
-              // Judul
               const Text(
-                'Tecatat Terlambat!',
+                'Tercatat Terlambat!',
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
@@ -77,7 +167,6 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
               ),
               const SizedBox(height: 20),
 
-              // Info waktu
               Container(
                 decoration: BoxDecoration(
                   color: Colors.white,
@@ -86,13 +175,23 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                 ),
                 child: Column(
                   children: [
-                    _timeRow('Waktu Presensi', '07.28', 'WIB'),
+                    _timeRow(
+                      'Waktu Presensi',
+                      widget.checkInTimeWib.replaceAll(':', '.'),
+                      'WIB',
+                    ),
                     const Divider(height: 1, color: AppColors.inputBorder),
-                    _timeRow('Batas Toleransi', '07.15', 'WIB'),
+                    _timeRow(
+                      'Batas Toleransi',
+                      widget.lateAfterTimeWib.replaceAll(':', '.'),
+                      'WIB',
+                    ),
                     const Divider(height: 1, color: AppColors.inputBorder),
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       child: Row(
                         children: [
                           const Expanded(
@@ -114,9 +213,9 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                               color: const Color(0xFFFFE8CC),
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            child: const Text(
-                              'Terlambat 13 Menit',
-                              style: TextStyle(
+                            child: Text(
+                              'Terlambat ${widget.lateMinutes} Menit',
+                              style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,
                                 color: Color(0xFF8B5A0F),
@@ -131,7 +230,6 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
               ),
               const SizedBox(height: 14),
 
-              // Peringatan poin
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -139,21 +237,24 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(
-                  children: [ 
-                    Icon(Icons.warning_amber_rounded,
-                        color: Color(0xFF8B5A0F), size: 20),
-                    SizedBox(width: 10),
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: Color(0xFF8B5A0F),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: RichText(
                         text: TextSpan(
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 12,
                             color: AppColors.textPrimary,
                             height: 1.5,
                           ),
                           children: [
-                            TextSpan(text: 'Poin kedisiplinan '),
-                            TextSpan(
+                            const TextSpan(text: 'Poin kedisiplinan '),
+                            const TextSpan(
                               text: '-2 poin',
                               style: TextStyle(
                                 color: AppColors.error,
@@ -162,7 +263,7 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                             ),
                             TextSpan(
                               text:
-                                  '. Notifikasi otomatis telah dikirimkan ke WhatsApp Wali Murid (Bpk. H. Budi Santoso)',
+                                  '. Catatan keterlambatan akan diteruskan ke pihak sekolah dan wali murid ($guardianDisplay).',
                             ),
                           ],
                         ),
@@ -173,13 +274,11 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
               ),
               const SizedBox(height: 16),
 
-              // Klasifikasi
-              Row(
+              const Row(
                 children: [
-                  const Icon(Icons.edit_note,
-                      size: 16, color: AppColors.primary),
-                  const SizedBox(width: 6),
-                  const Text(
+                  Icon(Icons.edit_note, size: 16, color: AppColors.primary),
+                  SizedBox(width: 6),
+                  Text(
                     'Klarifikasi Alasan Keterlambatan',
                     style: TextStyle(
                       fontSize: 13,
@@ -190,14 +289,16 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                 ],
               ),
               const SizedBox(height: 10),
-              ...List.generate(_reasons.length, (i) {
+              ...List.generate(_reasonItems.length, (i) {
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: GestureDetector(
                     onTap: () => setState(() => _selectedReason = i),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
@@ -221,7 +322,7 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                           ),
                           const SizedBox(width: 10),
                           Text(
-                            _reasons[i],
+                            _reasonItems[i].label,
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: _selectedReason == i
@@ -236,11 +337,30 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                   ),
                 );
               }),
-              const SizedBox(height: 12),
+              const SizedBox(height: 4),
+              TextField(
+                controller: _noteController,
+                maxLength: 120,
+                decoration: InputDecoration(
+                  hintText: 'Catatan tambahan (opsional, maks. 120 karakter)',
+                  hintStyle: const TextStyle(fontSize: 12),
+                  counterText: '',
+                  filled: true,
+                  fillColor: AppColors.inputFill,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
 
-              // Tombol konfirmasi gradient
               GestureDetector(
-                onTap: () => Navigator.pop(context),
+                onTap: _isSubmitting ? null : _submitReason,
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: 16),
@@ -260,14 +380,16 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                       ),
                     ],
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.send, color: Colors.white, size: 18),
-                      SizedBox(width: 8),
+                      const Icon(Icons.send, color: Colors.white, size: 18),
+                      const SizedBox(width: 8),
                       Text(
-                        'Konfirmasi & Kirim Alasan',
-                        style: TextStyle(
+                        _isSubmitting
+                            ? 'Menyimpan Alasan...'
+                            : 'Konfirmasi & Kirim Alasan',
+                        style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
                           color: Colors.white,

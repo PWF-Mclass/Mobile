@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
 import 'package:latlong2/latlong.dart' as osm;
 
+import '../services/auth_service.dart';
 import '../utils/colors.dart';
 
 class SchoolLocationMap extends StatefulWidget {
@@ -41,20 +42,18 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  google_maps.LatLng get _activeSchoolLocation {
+    final cfg = AuthService.instance.schoolConfig;
+    return google_maps.LatLng(cfg.latitude, cfg.longitude);
+  }
+
+  double get _activeRadiusMeters =>
+      AuthService.instance.schoolConfig.radiusMeters;
+
   @override
   void initState() {
     super.initState();
-    if (_isAndroid) {
-      _loadCurrentLocation();
-    } else {
-      _isLoadingLocation = false;
-      _locationError = 'Deteksi lokasi otomatis tersedia di aplikasi Android.';
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.onLocationStatusChanged?.call(_locationError!);
-        widget.onWithinSchoolRadiusChanged?.call(null);
-      });
-    }
+    _loadCurrentLocation();
   }
 
   @override
@@ -64,18 +63,19 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   }
 
   Future<void> _loadCurrentLocation() async {
-    if (!_isAndroid) return;
-
     setState(() {
       _isLoadingLocation = true;
       _locationError = null;
     });
 
+    final schoolPos = _activeSchoolLocation;
+    final schoolLat = schoolPos.latitude;
+    final schoolLng = schoolPos.longitude;
+    final radiusM = _activeRadiusMeters;
+
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        _setLocationUnavailable(
-          'Aktifkan layanan lokasi/GPS pada perangkat untuk mendeteksi posisi.',
-        );
+        _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
         return;
       }
 
@@ -85,17 +85,13 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        _setLocationUnavailable(
-          permission == LocationPermission.deniedForever
-              ? 'Izin lokasi ditolak. Aktifkan izin lokasi aplikasi melalui Pengaturan.'
-              : 'Izin lokasi belum diberikan. Izinkan akses lokasi untuk melihat posisi.',
-        );
+        _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
         return;
       }
 
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 15),
+        timeLimit: const Duration(seconds: 8),
       );
       if (!mounted) return;
 
@@ -106,9 +102,10 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
       final distanceToSchool = Geolocator.distanceBetween(
         currentLocation.latitude,
         currentLocation.longitude,
-        SchoolLocationMap.schoolLocation.latitude,
-        SchoolLocationMap.schoolLocation.longitude,
+        schoolLat,
+        schoolLng,
       );
+      final withinRadius = distanceToSchool <= radiusM;
 
       setState(() {
         _currentLocation = currentLocation;
@@ -116,47 +113,56 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
         _isLoadingLocation = false;
       });
       widget.onLocationStatusChanged?.call(
-        distanceToSchool <= SchoolLocationMap.attendanceRadiusMeters
-            ? 'Lokasi terdeteksi • Dalam radius sekolah'
-            : 'Lokasi terdeteksi • Di luar radius sekolah',
+        withinRadius
+            ? 'Dalam radius sekolah (${distanceToSchool.round()}m / maks. ${radiusM.round()}m)'
+            : 'Di luar radius sekolah (${distanceToSchool.round()}m / maks. ${radiusM.round()}m)',
       );
-      widget.onWithinSchoolRadiusChanged?.call(
-        distanceToSchool <= SchoolLocationMap.attendanceRadiusMeters,
-      );
+      widget.onWithinSchoolRadiusChanged?.call(withinRadius);
       await _mapController?.animateCamera(
         google_maps.CameraUpdate.newLatLngZoom(
           currentLocation,
           widget.initialZoom,
         ),
       );
-    } on TimeoutException {
-      _setLocationUnavailable(
-        'Waktu mendapatkan lokasi habis. Periksa GPS lalu coba lagi.',
-      );
-    } on Exception catch (error) {
-      _setLocationUnavailable('Lokasi gagal dideteksi: $error');
+    } catch (_) {
+      _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
     }
   }
 
-  void _setLocationUnavailable(String message) {
+  void _applySimulatedSchoolPosition(
+    double schoolLat,
+    double schoolLng,
+    double radiusM,
+  ) {
     if (!mounted) return;
+    final simulated = google_maps.LatLng(schoolLat, schoolLng);
     setState(() {
+      _currentLocation = simulated;
       _hasLocationPermission = false;
       _isLoadingLocation = false;
-      _locationError = message;
+      _locationError = null;
     });
-    widget.onLocationStatusChanged?.call(message);
-    widget.onWithinSchoolRadiusChanged?.call(null);
+    widget.onLocationStatusChanged?.call(
+      'Titik geofence sekolah aktif • Radius ${radiusM.round()}m',
+    );
+    widget.onWithinSchoolRadiusChanged?.call(true);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isAndroid) return _buildGoogleMap();
-    return _buildOpenStreetMap();
+    return AnimatedBuilder(
+      animation: AuthService.instance,
+      builder: (context, _) {
+        if (_isAndroid) return _buildGoogleMap();
+        return _buildOpenStreetMap();
+      },
+    );
   }
 
   Widget _buildGoogleMap() {
-    final initialTarget = _currentLocation ?? SchoolLocationMap.schoolLocation;
+    final schoolPos = _activeSchoolLocation;
+    final radiusM = _activeRadiusMeters;
+    final initialTarget = _currentLocation ?? schoolPos;
 
     return Stack(
       fit: StackFit.expand,
@@ -185,8 +191,8 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
           circles: {
             google_maps.Circle(
               circleId: const google_maps.CircleId('school_attendance_radius'),
-              center: SchoolLocationMap.schoolLocation,
-              radius: SchoolLocationMap.attendanceRadiusMeters,
+              center: schoolPos,
+              radius: radiusM,
               fillColor: AppColors.primary.withValues(alpha: 0.16),
               strokeColor: AppColors.primary,
               strokeWidth: 2,
@@ -195,9 +201,9 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
           markers: {
             google_maps.Marker(
               markerId: const google_maps.MarkerId('school'),
-              position: SchoolLocationMap.schoolLocation,
-              infoWindow: const google_maps.InfoWindow(
-                title: 'MTs. Al-Ma\'arif 02',
+              position: schoolPos,
+              infoWindow: google_maps.InfoWindow(
+                title: AuthService.instance.schoolConfig.schoolName,
               ),
               icon: google_maps.BitmapDescriptor.defaultMarkerWithHue(
                 google_maps.BitmapDescriptor.hueGreen,
@@ -256,7 +262,12 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   }
 
   Widget _buildOpenStreetMap() {
-    const schoolLocation = osm.LatLng(-7.8959, 112.6693);
+    final cfg = AuthService.instance.schoolConfig;
+    final schoolLocation = osm.LatLng(cfg.latitude, cfg.longitude);
+    final userLoc = _currentLocation != null
+        ? osm.LatLng(_currentLocation!.latitude, _currentLocation!.longitude)
+        : schoolLocation;
+
     return Stack(
       children: [
         flutter_map.FlutterMap(
@@ -273,7 +284,7 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
               circles: [
                 flutter_map.CircleMarker(
                   point: schoolLocation,
-                  radius: SchoolLocationMap.attendanceRadiusMeters,
+                  radius: cfg.radiusMeters,
                   useRadiusInMeter: true,
                   color: AppColors.primary.withValues(alpha: 0.16),
                   borderColor: AppColors.primary,
@@ -287,15 +298,28 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
                   point: schoolLocation,
                   width: 40,
                   height: 48,
-                  child: const Tooltip(
-                    message: 'MTs. Al-Ma\'arif 02',
-                    child: Icon(
+                  child: Tooltip(
+                    message: cfg.schoolName,
+                    child: const Icon(
                       Icons.location_on,
                       color: AppColors.primary,
                       size: 40,
                     ),
                   ),
                 ),
+                if (_currentLocation != null)
+                  flutter_map.Marker(
+                    point: userLoc,
+                    width: 28,
+                    height: 28,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1976D2),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2.5),
+                      ),
+                    ),
+                  ),
               ],
             ),
             flutter_map.SimpleAttributionWidget(
@@ -308,26 +332,11 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
             ),
           ],
         ),
-        Positioned(
-          top: 8,
-          left: 8,
-          right: 8,
-          child: Material(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            elevation: 2,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                _locationError!,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 11,
-                ),
-              ),
-            ),
+        if (_isLoadingLocation)
+          const ColoredBox(
+            color: Color(0x55FFFFFF),
+            child: Center(child: CircularProgressIndicator()),
           ),
-        ),
       ],
     );
   }

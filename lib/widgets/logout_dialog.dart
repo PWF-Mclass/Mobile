@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/student_profile.dart';
 import '../utils/colors.dart';
 import 'profile_avatar.dart';
 
@@ -11,7 +12,7 @@ Future<bool> showLogoutDialog(BuildContext context) async {
     backgroundColor: Colors.transparent,
     barrierColor: AppColors.primary.withValues(
       alpha: 0.35,
-    ), // ← hijau transparan
+    ),
     builder: (context) => const _LogoutSheet(),
   );
   return result ?? false;
@@ -22,6 +23,11 @@ class _LogoutSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final profile = StudentProfile.instance;
+    final classBadge = profile.className.isNotEmpty
+        ? profile.className
+        : 'Kelas ${profile.grade}';
+
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       decoration: const BoxDecoration(
@@ -33,7 +39,6 @@ class _LogoutSheet extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle bar
             Container(
               width: 44,
               height: 4,
@@ -44,7 +49,6 @@ class _LogoutSheet extends StatelessWidget {
             ),
             const SizedBox(height: 24),
 
-            // Icon logout merah dalam lingkaran
             Container(
               width: 72,
               height: 72,
@@ -85,14 +89,14 @@ class _LogoutSheet extends StatelessWidget {
                     ),
                   ),
                   TextSpan(
-                    text: '? Anda harus masuk kembali dengan NISN dan kata sandi untuk mengakses profil Anda.',
+                    text:
+                        '? Anda harus masuk kembali dengan NISN dan kata sandi untuk mengakses profil Anda.',
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 22),
 
-            // Kartu siswa
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -130,30 +134,30 @@ class _LogoutSheet extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            _Badge(text: '7C', isPrimary: true),
-                            SizedBox(width: 6),
-                            _Badge(text: 'Siswa Aktif'),
+                            _Badge(text: classBadge, isPrimary: true),
+                            const SizedBox(width: 6),
+                            const _Badge(text: 'Siswa Aktif'),
                           ],
                         ),
-                        SizedBox(height: 6),
+                        const SizedBox(height: 6),
                         Text(
-                          'Yasmine Shavira',
-                          style: TextStyle(
+                          profile.name,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                             color: AppColors.textPrimary,
                           ),
                         ),
-                        SizedBox(height: 2),
+                        const SizedBox(height: 2),
                         Text(
-                          'NISN: 0064892104',
-                          style: TextStyle(
+                          'NISN: ${profile.nisn}',
+                          style: const TextStyle(
                             fontSize: 11,
                             color: AppColors.textSecondary,
                           ),
@@ -166,7 +170,6 @@ class _LogoutSheet extends StatelessWidget {
             ),
             const SizedBox(height: 22),
 
-            // Tombol Ya Keluar
             GestureDetector(
               onTap: () => Navigator.pop(context, true),
               child: Container(
@@ -194,7 +197,6 @@ class _LogoutSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            // Tombol Batal
             GestureDetector(
               onTap: () => Navigator.pop(context, false),
               child: Container(

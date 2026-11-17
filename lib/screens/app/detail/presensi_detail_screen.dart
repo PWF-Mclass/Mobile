@@ -1,14 +1,37 @@
 import 'package:flutter/material.dart';
 
+import '../../../services/auth_service.dart';
 import '../../../utils/colors.dart';
-import '../../../widgets/blur_background.dart';
 import '../../../widgets/app_header.dart';
+import '../../../widgets/blur_background.dart';
 
 class PresensiDetailScreen extends StatelessWidget {
-  const PresensiDetailScreen({super.key});
+  const PresensiDetailScreen({
+    super.key,
+    this.statusLabel = 'Tepat Waktu',
+    this.dateText = '-',
+    this.checkInTime = '-',
+    this.locationText = 'Area Sekolah',
+    this.note,
+    this.photoUrl,
+    this.isSuccessStatus = true,
+  });
+
+  final String statusLabel;
+  final String dateText;
+  final String checkInTime;
+  final String locationText;
+  final String? note;
+  final String? photoUrl;
+  final bool isSuccessStatus;
 
   @override
   Widget build(BuildContext context) {
+    final resolvedPhotoUrl =
+        (photoUrl != null && photoUrl!.trim().isNotEmpty)
+        ? photoUrl!.trim()
+        : AuthService.instance.faceStatus?.referencePhotoUrl;
+
     return BlurBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -30,52 +53,87 @@ class PresensiDetailScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // ==== FOTO BUKTI ABSEN (Selfie) ====
+                      // ==== FOTO BUKTI / VERIFIKASI BIOMETRIK ====
                       Container(
-                        height: 250,
+                        height: 220,
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
+                          color: AppColors.primarySoft.withValues(alpha: 0.45),
                           borderRadius: BorderRadius.circular(20),
-                          image: const DecorationImage(
-                            // Dummy foto selfie
-                            image: NetworkImage(
-                              'https://images.unsplash.com/photo-1544005313-94ddf0286df2?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80',
-                            ),
-                            fit: BoxFit.cover,
+                          border: Border.all(
+                            color: AppColors.primary.withValues(alpha: 0.2),
                           ),
+                          image:
+                              resolvedPhotoUrl != null &&
+                                  resolvedPhotoUrl.startsWith('http')
+                              ? DecorationImage(
+                                  image: NetworkImage(resolvedPhotoUrl),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
                         ),
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: Container(
-                            margin: const EdgeInsets.all(12),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.verified,
-                                  color: Colors.white,
-                                  size: 14,
+                        child: Stack(
+                          children: [
+                            if (resolvedPhotoUrl == null ||
+                                !resolvedPhotoUrl.startsWith('http'))
+                              const Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.face_retouching_natural_rounded,
+                                      size: 64,
+                                      color: AppColors.primary,
+                                    ),
+                                    SizedBox(height: 8),
+                                    Text(
+                                      'Verifikasi Biometrik & GPS',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                SizedBox(width: 6),
-                                Text(
-                                  'Wajah Terverifikasi AI',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                              ),
+                            Align(
+                              alignment: Alignment.bottomLeft,
+                              child: Container(
+                                margin: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
                                 ),
-                              ],
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isSuccessStatus
+                                          ? Icons.verified
+                                          : Icons.info_outline,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      isSuccessStatus
+                                          ? 'Wajah & GPS Terverifikasi'
+                                          : statusLabel,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -108,17 +166,20 @@ class PresensiDetailScreen extends StatelessWidget {
                             const SizedBox(height: 16),
                             _buildRow(
                               'Status',
-                              'Hadir Tepat Waktu',
-                              isGreen: true,
+                              statusLabel,
+                              isHighlight: true,
+                              isSuccess: isSuccessStatus,
                             ),
                             _buildDivider(),
-                            _buildRow('Tanggal', 'Senin, 24 Maret 2026'),
+                            _buildRow('Tanggal', dateText),
                             _buildDivider(),
-                            _buildRow('Jam Masuk', '07.00 WIB'),
+                            _buildRow('Jam Masuk', checkInTime),
                             _buildDivider(),
-                            _buildRow('Lokasi', 'Gedung Utama (Radius 12m)'),
-                            _buildDivider(),
-                            _buildRow('Akurasi AI', '99.4% Match'),
+                            _buildRow('Lokasi', locationText),
+                            if (note != null && note!.trim().isNotEmpty) ...[
+                              _buildDivider(),
+                              _buildRow('Keterangan', note!.trim()),
+                            ],
                           ],
                         ),
                       ),
@@ -134,11 +195,17 @@ class PresensiDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildRow(String label, String value, {bool isGreen = false}) {
+  Widget _buildRow(
+    String label,
+    String value, {
+    bool isHighlight = false,
+    bool isSuccess = true,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
@@ -147,12 +214,18 @@ class PresensiDetailScreen extends StatelessWidget {
               fontSize: 13,
             ),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              color: isGreen ? AppColors.primary : AppColors.textPrimary,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
+          const SizedBox(width: 16),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: isHighlight
+                    ? (isSuccess ? AppColors.primary : const Color(0xFFB45309))
+                    : AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+              ),
             ),
           ),
         ],

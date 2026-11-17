@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/student_profile.dart';
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../utils/leave_attachment.dart';
 import '../../widgets/blur_background.dart';
@@ -15,6 +16,7 @@ class SuratIzinBerhasilScreen extends StatelessWidget {
     required this.alasan,
     required this.namaLampiran,
     required this.ukuranLampiranBytes,
+    this.leaveRequest,
   });
 
   final String kategori;
@@ -23,6 +25,7 @@ class SuratIzinBerhasilScreen extends StatelessWidget {
   final String alasan;
   final String namaLampiran;
   final int ukuranLampiranBytes;
+  final LeaveRequestModel? leaveRequest;
 
   @override
   Widget build(BuildContext context) {
@@ -40,9 +43,9 @@ class SuratIzinBerhasilScreen extends StatelessWidget {
                 const SizedBox(height: 16),
                 const _StudentCard(),
                 const SizedBox(height: 14),
-                const _SuccessCard(),
+                _SuccessCard(leaveRequest: leaveRequest),
                 const SizedBox(height: 14),
-                const _TrackerCard(),
+                _TrackerCard(isSubmitted: leaveRequest != null),
                 const SizedBox(height: 14),
                 _DetailCard(
                   kategori: kategori,
@@ -51,6 +54,7 @@ class SuratIzinBerhasilScreen extends StatelessWidget {
                   alasan: alasan,
                   namaLampiran: namaLampiran,
                   ukuranLampiranBytes: ukuranLampiranBytes,
+                  leaveRequest: leaveRequest,
                 ),
                 const SizedBox(height: 14),
                 _buildPrimaryButton(
@@ -137,7 +141,10 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        const Icon(Icons.arrow_back, color: AppColors.primary, size: 22),
+        GestureDetector(
+          onTap: () => Navigator.of(context).pop(),
+          child: const Icon(Icons.arrow_back, color: AppColors.primary, size: 22),
+        ),
         const SizedBox(width: 12),
         const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,7 +260,7 @@ class _StudentCard extends StatelessWidget {
                       ),
                       child: Text(
                         student.grade,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
@@ -265,7 +272,7 @@ class _StudentCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   student.name,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: AppColors.textPrimary,
@@ -274,7 +281,7 @@ class _StudentCard extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   'NISN: ${student.nisn}',
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
@@ -289,10 +296,13 @@ class _StudentCard extends StatelessWidget {
 }
 
 class _SuccessCard extends StatelessWidget {
-  const _SuccessCard();
+  const _SuccessCard({this.leaveRequest});
+
+  final LeaveRequestModel? leaveRequest;
 
   @override
   Widget build(BuildContext context) {
+    final isSubmitted = leaveRequest != null;
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
@@ -332,14 +342,20 @@ class _SuccessCard extends StatelessWidget {
               color: Colors.white.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.info_outline, color: Colors.white, size: 12),
-                SizedBox(width: 6),
+                Icon(
+                  isSubmitted ? Icons.cloud_done_outlined : Icons.info_outline,
+                  color: Colors.white,
+                  size: 12,
+                ),
+                const SizedBox(width: 6),
                 Text(
-                  'Pratinjau di perangkat',
-                  style: TextStyle(
+                  isSubmitted
+                      ? 'Tersimpan di server • ID #${leaveRequest!.id}'
+                      : 'Pratinjau di perangkat',
+                  style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: Colors.white,
@@ -349,19 +365,21 @@ class _SuccessCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          const Text(
-            'Rincian Pengajuan Siap',
-            style: TextStyle(
+          Text(
+            isSubmitted ? 'Surat Izin Terkirim!' : 'Rincian Pengajuan Siap',
+            style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w900,
               color: Colors.white,
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Data pada halaman ini mengikuti isian formulir. Pengajuan belum dikirim ke sekolah karena backend belum terhubung.',
+          Text(
+            isSubmitted
+                ? 'Pengajuan surat izin Anda telah diterima server dan diteruskan ke wali kelas untuk ditinjau.'
+                : 'Data pada halaman ini mengikuti isian formulir. Pengajuan belum dikirim ke sekolah karena backend belum terhubung.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: Colors.white70, height: 1.5),
+            style: const TextStyle(fontSize: 12, color: Colors.white70, height: 1.5),
           ),
           const SizedBox(height: 16),
           Container(
@@ -372,11 +390,11 @@ class _SuccessCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'STATUS PENGAJUAN',
                         style: TextStyle(
                           fontSize: 9,
@@ -385,10 +403,12 @@ class _SuccessCard extends StatelessWidget {
                           letterSpacing: 0.5,
                         ),
                       ),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 3),
                       Text(
-                        'Belum dikirim ke server',
-                        style: TextStyle(
+                        isSubmitted
+                            ? '${leaveRequest!.statusLabel} Persetujuan'
+                            : 'Belum dikirim ke server',
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w900,
                           color: Colors.white,
@@ -407,7 +427,9 @@ class _SuccessCard extends StatelessWidget {
 }
 
 class _TrackerCard extends StatelessWidget {
-  const _TrackerCard();
+  const _TrackerCard({this.isSubmitted = false});
+
+  final bool isSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -456,22 +478,30 @@ class _TrackerCard extends StatelessWidget {
           ),
           _step(
             number: 2,
-            isDone: false,
-            isCurrent: true,
+            isDone: isSubmitted,
+            isCurrent: !isSubmitted,
             isLast: false,
             title: 'Kirim ke server sekolah',
-            subtitle: 'Belum dapat dilakukan. Integrasi backend diperlukan untuk menyimpan dan mengirim pengajuan.',
-            badge: 'Belum tersedia',
-            badgeColor: AppColors.izinBg,
-            badgeTextColor: const Color(0xFF8B5A0F),
+            subtitle: isSubmitted
+                ? 'Surat izin dan lampiran telah tersimpan di server sekolah.'
+                : 'Belum dapat dilakukan. Integrasi backend diperlukan untuk menyimpan dan mengirim pengajuan.',
+            badge: isSubmitted ? 'Terkirim' : 'Belum tersedia',
+            badgeColor: isSubmitted ? AppColors.primary : AppColors.izinBg,
+            badgeTextColor:
+                isSubmitted ? Colors.white : const Color(0xFF8B5A0F),
           ),
           _step(
             number: 3,
             isDone: false,
-            isCurrent: false,
+            isCurrent: isSubmitted,
             isLast: true,
             title: 'Verifikasi oleh pihak sekolah',
-            subtitle: 'Tahap ini tersedia setelah pengajuan diterima server.',
+            subtitle: isSubmitted
+                ? 'Menunggu peninjauan dari Wali Kelas / Admin sekolah.'
+                : 'Tahap ini tersedia setelah pengajuan diterima server.',
+            badge: isSubmitted ? 'Menunggu' : null,
+            badgeColor: isSubmitted ? AppColors.izinBg : null,
+            badgeTextColor: isSubmitted ? const Color(0xFF8B5A0F) : null,
           ),
         ],
       ),
@@ -610,6 +640,7 @@ class _DetailCard extends StatelessWidget {
     required this.alasan,
     required this.namaLampiran,
     required this.ukuranLampiranBytes,
+    this.leaveRequest,
   });
 
   final String kategori;
@@ -618,12 +649,14 @@ class _DetailCard extends StatelessWidget {
   final String alasan;
   final String namaLampiran;
   final int ukuranLampiranBytes;
+  final LeaveRequestModel? leaveRequest;
 
   @override
   Widget build(BuildContext context) {
     final student = StudentProfile.instance;
     final extension = namaLampiran.split('.').last.toUpperCase();
-    final durationDays = tanggalSampai.difference(tanggalDari).inDays + 1;
+    final durationDays =
+        leaveRequest?.days ?? tanggalSampai.difference(tanggalDari).inDays + 1;
     final isImage = {'JPG', 'JPEG', 'PNG'}.contains(extension);
 
     return Container(
@@ -651,11 +684,11 @@ class _DetailCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Rincian Surat Izin',
                       style: TextStyle(
                         fontSize: 15,
@@ -663,10 +696,12 @@ class _DetailCard extends StatelessWidget {
                         color: AppColors.textPrimary,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Ringkasan isian • belum dikirim ke server',
-                      style: TextStyle(
+                      leaveRequest != null
+                          ? 'Tersimpan di server • Status: ${leaveRequest!.statusLabel}'
+                          : 'Ringkasan isian • belum dikirim ke server',
+                      style: const TextStyle(
                         fontSize: 10,
                         color: AppColors.textSecondary,
                       ),
@@ -721,7 +756,7 @@ class _DetailCard extends StatelessWidget {
                         children: [
                           Text(
                             student.name,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
                               color: AppColors.textPrimary,
@@ -739,7 +774,7 @@ class _DetailCard extends StatelessWidget {
                             ),
                             child: Text(
                               student.grade,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: 9,
                                 fontWeight: FontWeight.w800,
                                 color: Colors.white,
@@ -751,7 +786,7 @@ class _DetailCard extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         'NISN: ${student.nisn} • Siswa Aktif',
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 11,
                           color: AppColors.textSecondary,
                         ),
@@ -854,7 +889,10 @@ class _DetailCard extends StatelessWidget {
               ),
               Text(
                 '1 Berkas ($extension)',
-                style: TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: AppColors.textSecondary,
+                ),
               ),
             ],
           ),
@@ -896,16 +934,16 @@ class _DetailCard extends StatelessWidget {
                         namaLampiran,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
                           color: AppColors.textPrimary,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
                         '${formatLeaveAttachmentSize(ukuranLampiranBytes)} • Dipilih di perangkat',
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 10,
                           color: AppColors.textSecondary,
                         ),
@@ -913,9 +951,9 @@ class _DetailCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Text(
-                  'Terpilih',
-                  style: TextStyle(
+                Text(
+                  leaveRequest != null ? 'Terkirim' : 'Terpilih',
+                  style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
                     color: AppColors.primary,

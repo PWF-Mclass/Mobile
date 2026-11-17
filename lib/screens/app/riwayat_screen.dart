@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/student_profile.dart';
+import '../../services/auth_service.dart';
 import '../../utils/attendance_workbook.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_header.dart';
@@ -19,8 +23,11 @@ class RiwayatScreen extends StatefulWidget {
 }
 
 class _RiwayatScreenState extends State<RiwayatScreen> {
-  String _selectedMonth = 'Maret 2026';
+  late String _selectedMonth;
   bool _isDownloading = false;
+  bool _isLoading = false;
+  String? _loadError;
+  StudentMonthlyAttendanceResult? _monthlyResult;
 
   static const _months = [
     'Januari 2026',
@@ -37,7 +44,160 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     'Desember 2026',
   ];
 
-  List<_RiwayatItem> get _attendanceRecords => [
+  static const _shortDays = ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MIN'];
+  static const _fullDays = [
+    'Senin',
+    'Selasa',
+    'Rabu',
+    'Kamis',
+    'Jumat',
+    'Sabtu',
+    'Minggu',
+  ];
+  static const _shortMonths = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    if (AuthService.instance.isAuthenticated && now.year == 2026) {
+      _selectedMonth = _months[now.month - 1];
+    } else {
+      _selectedMonth = 'Maret 2026';
+    }
+    if (AuthService.instance.isAuthenticated) {
+      _loadMonthlyData();
+    }
+  }
+
+  String get _selectedMonthKey {
+    final idx = _months.indexOf(_selectedMonth);
+    final monthNum = (idx >= 0 ? idx + 1 : DateTime.now().month)
+        .toString()
+        .padLeft(2, '0');
+    return '2026-$monthNum';
+  }
+
+  Future<void> _loadMonthlyData() async {
+    if (!AuthService.instance.isAuthenticated) return;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    try {
+      final results = await Future.wait<Object?>([
+        AuthService.instance.fetchMonthlyAttendance(month: _selectedMonthKey),
+        AuthService.instance.fetchTodayAttendance().catchError((_) => null),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _monthlyResult = results[0] as StudentMonthlyAttendanceResult;
+      });
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      setState(() => _loadError = err.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadError = 'Gagal memuat riwayat kehadiran.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  _RiwayatItem _mapDayToItem(MonthlyAttendanceDayItem dayItem) {
+    final parsed = DateTime.tryParse(dayItem.date);
+    final dayNum =
+        parsed != null ? parsed.day.toString().padLeft(2, '0') : '--';
+    final dayShort = parsed != null ? _shortDays[parsed.weekday - 1] : '-';
+    final fullDate = parsed != null
+        ? '${_fullDays[parsed.weekday - 1]}, ${parsed.day} ${_shortMonths[parsed.month - 1]} ${parsed.year}'
+        : dayItem.date;
+
+    final checkInText = dayItem.formattedCheckInTime;
+    final subtitle = switch (dayItem.status) {
+      'hadir' =>
+        checkInText != null ? 'Masuk $checkInText' : 'Hadir Tepat Waktu',
+      'terlambat' => checkInText != null
+          ? 'Masuk $checkInText${dayItem.lateMinutes != null ? ' (+${dayItem.lateMinutes} mnt)' : ''}'
+          : 'Terlambat',
+      'izin' => dayItem.note.isNotEmpty ? dayItem.note : 'Surat Terverifikasi',
+      'sakit' =>
+        dayItem.note.isNotEmpty ? dayItem.note : 'Surat Keterangan Sakit',
+      'alpa' => 'Tidak ada catatan presensi',
+      _ => dayItem.note,
+    };
+
+    late final Color statusColor;
+    late final Color statusBg;
+    late final String statusTitle;
+    var statusDetail = '';
+    var kategori = '';
+
+    switch (dayItem.status) {
+      case 'hadir':
+        statusColor = AppColors.hadir;
+        statusBg = AppColors.hadirBg;
+        statusTitle = 'Tepat Waktu';
+      case 'terlambat':
+        statusColor = const Color(0xFFB45309);
+        statusBg = AppColors.sakitBg;
+        statusTitle = 'Terlambat';
+        statusDetail = dayItem.lateReason ?? '';
+      case 'izin':
+        statusColor = AppColors.izin;
+        statusBg = AppColors.izinBg;
+        statusTitle = 'Izin';
+        statusDetail = dayItem.note;
+        kategori = 'Izin';
+      case 'sakit':
+        statusColor = const Color(0xFF8B5A0F);
+        statusBg = AppColors.sakitBg;
+        statusTitle = 'Sakit';
+        kategori = 'Sakit';
+      default:
+        statusColor = AppColors.error;
+        statusBg = const Color(0xFFFEE2E2);
+        statusTitle = 'Tanpa Keterangan';
+    }
+
+    return _RiwayatItem(
+      dayNum,
+      dayShort,
+      fullDate,
+      subtitle,
+      statusTitle,
+      statusDetail,
+      statusColor,
+      statusBg,
+      dayItem.status == 'sakit' || dayItem.status == 'izin',
+      kategori,
+    );
+  }
+
+  List<_RiwayatItem> get _attendanceRecords {
+    if (AuthService.instance.isAuthenticated) {
+      final days = _monthlyResult?.days ?? const <MonthlyAttendanceDayItem>[];
+      return days.reversed.map(_mapDayToItem).toList();
+    }
+    return _fallbackAttendanceRecords;
+  }
+
+  List<_RiwayatItem> get _fallbackAttendanceRecords => [
     _RiwayatItem(
       '21',
       'JUM',
@@ -111,22 +271,34 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   Future<void> _handleDownload() async {
     setState(() => _isDownloading = true);
     try {
-      final rows = <List<String>>[
-        ['Tanggal', 'Waktu / Keterangan', 'Status', 'Keterangan', 'Kategori'],
-        for (final item in _attendanceRecords)
-          [
-            item.date,
-            item.subtitle,
-            item.status,
-            item.statusDetail,
-            item.kategori,
-          ],
-      ];
-      final bytes = buildAttendanceWorkbook(rows);
+      late final Uint8List bytes;
+      late final String fileName;
 
-      final monthFileName = _selectedMonth.replaceAll(' ', '_');
+      if (AuthService.instance.isAuthenticated) {
+        final report = await AuthService.instance.downloadMonthlyReportExcel(
+          month: _selectedMonthKey,
+        );
+        bytes = report.bytes;
+        fileName = report.filename;
+      } else {
+        final rows = <List<String>>[
+          ['Tanggal', 'Waktu / Keterangan', 'Status', 'Keterangan', 'Kategori'],
+          for (final item in _attendanceRecords)
+            [
+              item.date,
+              item.subtitle,
+              item.status,
+              item.statusDetail,
+              item.kategori,
+            ],
+        ];
+        bytes = buildAttendanceWorkbook(rows);
+        final monthFileName = _selectedMonth.replaceAll(' ', '_');
+        fileName = 'Rekap_Presensi_$monthFileName.xlsx';
+      }
+
       final savedFile = await FilePicker.saveFile(
-        fileName: 'Rekap_Presensi_$monthFileName.xlsx',
+        fileName: fileName,
         bytes: bytes,
         mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -143,6 +315,10 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           'Fitur penyimpanan Excel tidak tersedia di perangkat ini.',
           isError: true,
         );
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        AppSnackBar.show(context, error.message, isError: true);
       }
     } on Exception catch (error) {
       if (mounted) {
@@ -162,28 +338,37 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     return BlurBackground(
       child: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AppHeader(
-                title: 'M-Class',
-                subtitle: 'Riwayat',
-                onBack: widget.onBackToHome,
-                notificationFromTabIndex: 1,
-              ),
-              const SizedBox(height: 16),
-              _buildTitleBar(),
-              const SizedBox(height: 16),
-              _buildTodayCard(context),
-              const SizedBox(height: 20),
-              const _StatistikSection(),
-              const SizedBox(height: 20),
-              _buildRecentList(context),
-              const SizedBox(height: 20),
-              _buildDownloadButton(),
-            ],
+        child: RefreshIndicator(
+          onRefresh: _loadMonthlyData,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppHeader(
+                  title: 'M-Class',
+                  subtitle: 'Riwayat',
+                  onBack: widget.onBackToHome,
+                  notificationFromTabIndex: 1,
+                ),
+                const SizedBox(height: 16),
+                _buildTitleBar(),
+                const SizedBox(height: 16),
+                _buildTodayCard(context),
+                const SizedBox(height: 20),
+                _StatistikSection(
+                  summary: AuthService.instance.isAuthenticated
+                      ? _monthlyResult?.summary
+                      : null,
+                  monthLabel: _selectedMonth,
+                ),
+                const SizedBox(height: 20),
+                _buildRecentList(context),
+                const SizedBox(height: 20),
+                _buildDownloadButton(),
+              ],
+            ),
           ),
         ),
       ),
@@ -193,7 +378,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   Widget _buildTitleBar() {
     return Row(
       children: [
-        Expanded(
+        const Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -219,7 +404,6 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
             ],
           ),
         ),
-        // Dropdown Bulan yang lebih responsif
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           decoration: BoxDecoration(
@@ -252,7 +436,10 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                   .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                   .toList(),
               onChanged: (value) {
-                if (value != null) setState(() => _selectedMonth = value);
+                if (value != null && value != _selectedMonth) {
+                  setState(() => _selectedMonth = value);
+                  _loadMonthlyData();
+                }
               },
             ),
           ),
@@ -263,11 +450,102 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
   // ==== KARTU PRESENSI HARI INI ====
   Widget _buildTodayCard(BuildContext context) {
+    final isAuth = AuthService.instance.isAuthenticated;
+    final today = AuthService.instance.todayAttendance;
+    final studentName = isAuth && StudentProfile.instance.name.isNotEmpty
+        ? StudentProfile.instance.name
+        : 'Yasmine Shavira';
+
+    String dateText = 'Senin, 24 Mar 2026';
+    String badgeText = 'Hadir Tepat Waktu';
+    Color badgeColor = AppColors.hadir;
+    Color badgeBg = AppColors.hadirBg;
+    IconData badgeIcon = Icons.check_circle;
+    String subInfo = 'Gerbang Utama (GPS Valid • Radius 12m)';
+
+    if (isAuth && today != null) {
+      final parsed = DateTime.tryParse(today.date);
+      if (parsed != null) {
+        dateText =
+            '${_fullDays[parsed.weekday - 1]}, ${parsed.day} ${_shortMonths[parsed.month - 1]} ${parsed.year}';
+      } else if (today.date.isNotEmpty) {
+        dateText = today.date;
+      }
+
+      switch (today.status) {
+        case 'hadir':
+          badgeText = 'Tepat Waktu';
+          badgeColor = AppColors.hadir;
+          badgeBg = AppColors.hadirBg;
+          badgeIcon = Icons.check_circle;
+        case 'terlambat':
+          badgeText = today.statusLabel;
+          badgeColor = const Color(0xFFB45309);
+          badgeBg = AppColors.sakitBg;
+          badgeIcon = Icons.schedule;
+        case 'izin':
+          badgeText = 'Izin';
+          badgeColor = AppColors.izin;
+          badgeBg = AppColors.izinBg;
+          badgeIcon = Icons.event_note;
+        case 'sakit':
+          badgeText = 'Sakit';
+          badgeColor = const Color(0xFF8B5A0F);
+          badgeBg = AppColors.sakitBg;
+          badgeIcon = Icons.sick;
+        case 'alpa':
+          badgeText = 'Tanpa Keterangan';
+          badgeColor = AppColors.error;
+          badgeBg = const Color(0xFFFEE2E2);
+          badgeIcon = Icons.cancel;
+        default:
+          badgeText = today.isSchoolDay ? 'Belum Presensi' : 'Hari Libur';
+          badgeColor = AppColors.primary;
+          badgeBg = AppColors.agendaBg;
+          badgeIcon = today.isSchoolDay
+              ? Icons.hourglass_empty_rounded
+              : Icons.beach_access_rounded;
+      }
+
+      if (today.hasCheckedIn && today.checkInAtIso != null) {
+        final dt = DateTime.tryParse(today.checkInAtIso!);
+        if (dt != null) {
+          final wib = dt.toUtc().add(const Duration(hours: 7));
+          final hh = wib.hour.toString().padLeft(2, '0');
+          final mm = wib.minute.toString().padLeft(2, '0');
+          subInfo = 'Tercatat masuk pukul $hh.$mm WIB';
+        }
+      } else if (!today.isSchoolDay) {
+        subInfo = today.holidayTitle ?? 'Tidak ada jadwal presensi hari ini';
+      } else {
+        subInfo =
+            'Jam presensi ${today.openTime} - ${today.closeTime} WIB (Batas ${today.lateAfterTime} WIB)';
+      }
+    }
+
     return GestureDetector(
       onTap: () {
+        String checkInTimeText = '-';
+        if (isAuth && today?.hasCheckedIn == true && today?.checkInAtIso != null) {
+          final dt = DateTime.tryParse(today!.checkInAtIso!);
+          if (dt != null) {
+            final wib = dt.toUtc().add(const Duration(hours: 7));
+            checkInTimeText =
+                '${wib.hour.toString().padLeft(2, '0')}.${wib.minute.toString().padLeft(2, '0')} WIB';
+          }
+        }
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const PresensiDetailScreen()),
+          MaterialPageRoute(
+            builder: (_) => PresensiDetailScreen(
+              statusLabel: badgeText,
+              dateText: dateText,
+              checkInTime: checkInTimeText,
+              locationText: AuthService.instance.schoolConfig.schoolName,
+              note: today?.lateReason ?? subInfo,
+              isSuccessStatus: !isAuth || today?.status == 'hadir',
+            ),
+          ),
         );
       },
       child: Container(
@@ -301,8 +579,8 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  'Senin, 24 Mar 2026',
-                  style: TextStyle(
+                  dateText,
+                  style: const TextStyle(
                     fontSize: 11,
                     color: AppColors.textSecondary,
                   ),
@@ -312,40 +590,36 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
             const SizedBox(height: 16),
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Yasmine Shavira',
-                    style: TextStyle(
+                    studentName,
+                    style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                       color: AppColors.textPrimary,
                     ),
                   ),
                 ),
-                // ==== BADGE STATUS DIPERBESAR ====
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.hadirBg,
+                    color: badgeBg,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
-                    children: const [
-                      Icon(
-                        Icons.check_circle,
-                        size: 16,
-                        color: AppColors.hadir,
-                      ),
-                      SizedBox(width: 8),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(badgeIcon, size: 16, color: badgeColor),
+                      const SizedBox(width: 8),
                       Text(
-                        'Hadir Tepat Waktu',
+                        badgeText,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.hadir,
+                          color: badgeColor,
                         ),
                       ),
                     ],
@@ -354,24 +628,25 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            const Row(
+            Row(
               children: [
-                Icon(
+                const Icon(
                   Icons.verified_user_outlined,
                   size: 14,
                   color: AppColors.primary,
                 ),
-                SizedBox(width: 6),
-                Text(
-                  'Gerbang Utama (GPS Valid • Radius 12m)',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    subInfo,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ),
               ],
             ),
-            // Jam masuk/pulang dihapus sesuai permintaan
           ],
         ),
       ),
@@ -380,6 +655,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
   // ==== LIST RIWAYAT ====
   Widget _buildRecentList(BuildContext context) {
+    final records = _attendanceRecords;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -391,10 +667,12 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               color: AppColors.primary,
             ),
             const SizedBox(width: 8),
-            const Expanded(
+            Expanded(
               child: Text(
-                '7 Hari Terakhir',
-                style: TextStyle(
+                AuthService.instance.isAuthenticated
+                    ? 'Riwayat Bulanan'
+                    : '7 Hari Terakhir',
+                style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   color: AppColors.textPrimary,
@@ -402,7 +680,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               ),
             ),
             Text(
-              'Maret 2026',
+              _selectedMonth,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -412,41 +690,101 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        ..._attendanceRecords.map(
-          (item) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _RiwayatCard(
-              item: item,
-              onTap: () {
-                // Jika statusnya Izin, masuk ke detail izin. Selain itu masuk ke detail presensi.
-                if (item.status == 'Izin' || item.status == 'Sakit') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => RiwayatIzinDetailScreen(
-                        kategori: item.kategori,
-                        tanggal: item.date,
-                        deskripsi: item.status == 'Izin'
-                            ? item.statusDetail
-                            : null,
-                        lampiran: item.hasAttachment
-                            ? 'Surat_Dokter_Klinik.pdf'
-                            : null,
+        if (_isLoading && records.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 28),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_loadError != null && records.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  _loadError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: _loadMonthlyData,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Coba Lagi'),
+                ),
+              ],
+            ),
+          )
+        else if (records.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Center(
+              child: Text(
+                'Belum ada catatan kehadiran pada bulan ini.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          )
+        else
+          ...records.map(
+            (item) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _RiwayatCard(
+                item: item,
+                onTap: () {
+                  if (item.status == 'Izin' || item.status == 'Sakit') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => RiwayatIzinDetailScreen(
+                          kategori: item.kategori,
+                          tanggal: item.date,
+                          deskripsi: item.status == 'Izin'
+                              ? item.statusDetail
+                              : null,
+                          lampiran: item.hasAttachment
+                              ? 'Surat_Dokter_Klinik.pdf'
+                              : null,
+                        ),
                       ),
-                    ),
-                  );
-                } else {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const PresensiDetailScreen(),
-                    ),
-                  );
-                }
-              },
+                    );
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PresensiDetailScreen(
+                          statusLabel: item.status,
+                          dateText: item.date,
+                          checkInTime: item.subtitle,
+                          locationText:
+                              AuthService.instance.schoolConfig.schoolName,
+                          note: item.statusDetail.isNotEmpty
+                              ? item.statusDetail
+                              : null,
+                          isSuccessStatus:
+                              item.status == 'Tepat Waktu' ||
+                              item.status == 'Hadir',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -515,20 +853,37 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
 
 // ======================= KOMPONEN STATISTIK =======================
 class _StatistikSection extends StatelessWidget {
-  const _StatistikSection();
+  const _StatistikSection({this.summary, required this.monthLabel});
+
+  final MonthlyAttendanceSummary? summary;
+  final String monthLabel;
 
   @override
   Widget build(BuildContext context) {
+    final s = summary;
+    final percent = s != null ? s.attendancePercent : 95;
+    final progressValue = (percent.clamp(0, 100)) / 100.0;
+    final hadirTotal = s != null ? (s.hadir + s.terlambat) : 20;
+    final terlambatCount = s?.terlambat ?? 0;
+    final izinCount = s?.izin ?? 1;
+    final sakitCount = s?.sakit ?? 1;
+    final alpaCount = s?.alpa ?? 0;
+    final schoolDays = s?.schoolDays ?? 0;
+
+    final subtitleNote = s == null
+        ? 'Disiplin sangat baik! Tinggal 2 hari lagi untuk meraih...'
+        : 'Tepat waktu ${s.hadir} hari • Terlambat $terlambatCount hari dari $schoolDays hari sekolah';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     'Statistik Kehadiran',
                     style: TextStyle(
                       fontSize: 18,
@@ -536,10 +891,10 @@ class _StatistikSection extends StatelessWidget {
                       color: AppColors.textPrimary,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    'Periode aktif semester genap',
-                    style: TextStyle(
+                    'Rekap $monthLabel',
+                    style: const TextStyle(
                       fontSize: 12,
                       color: AppColors.textPrimary,
                     ),
@@ -553,8 +908,8 @@ class _StatistikSection extends StatelessWidget {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: Row(
-                children: const [
+              child: const Row(
+                children: [
                   Icon(Icons.trending_up, size: 12, color: AppColors.primary),
                   SizedBox(width: 4),
                   Text(
@@ -598,7 +953,7 @@ class _StatistikSection extends StatelessWidget {
                           width: 90,
                           height: 90,
                           child: CircularProgressIndicator(
-                            value: 0.95,
+                            value: progressValue,
                             strokeWidth: 8,
                             backgroundColor: AppColors.primarySoft.withValues(
                               alpha: 0.4,
@@ -609,18 +964,18 @@ class _StatistikSection extends StatelessWidget {
                             strokeCap: StrokeCap.round,
                           ),
                         ),
-                        const Column(
+                        Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '95%',
-                              style: TextStyle(
+                              '$percent%',
+                              style: const TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w900,
                                 color: AppColors.primary,
                               ),
                             ),
-                            Text(
+                            const Text(
                               'Rating',
                               style: TextStyle(
                                 fontSize: 10,
@@ -633,22 +988,22 @@ class _StatistikSection extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 16),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
                             Text(
-                              '95.2%',
-                              style: TextStyle(
+                              s != null ? '$percent%' : '95.2%',
+                              style: const TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w900,
                                 color: AppColors.primary,
                               ),
                             ),
-                            SizedBox(width: 6),
-                            Text(
+                            const SizedBox(width: 6),
+                            const Text(
                               'Kehadiran',
                               style: TextStyle(
                                 fontSize: 12,
@@ -658,10 +1013,10 @@ class _StatistikSection extends StatelessWidget {
                             ),
                           ],
                         ),
-                        SizedBox(height: 6),
+                        const SizedBox(height: 6),
                         Text(
-                          'Disiplin sangat baik! Tinggal 2 hari lagi untuk meraih...',
-                          style: TextStyle(
+                          subtitleNote,
+                          style: const TextStyle(
                             fontSize: 11,
                             color: AppColors.textSecondary,
                             height: 1.4,
@@ -678,7 +1033,7 @@ class _StatistikSection extends StatelessWidget {
                   Expanded(
                     child: _statBox(
                       'Hadir',
-                      '20',
+                      '$hadirTotal',
                       'Hari',
                       Icons.check_circle_outline,
                       AppColors.hadirBg,
@@ -689,7 +1044,7 @@ class _StatistikSection extends StatelessWidget {
                   Expanded(
                     child: _statBox(
                       'Izin',
-                      '1',
+                      '$izinCount',
                       'Hari',
                       Icons.calendar_today_outlined,
                       AppColors.agendaBg,
@@ -704,7 +1059,7 @@ class _StatistikSection extends StatelessWidget {
                   Expanded(
                     child: _statBox(
                       'Sakit',
-                      '1',
+                      '$sakitCount',
                       'Hari',
                       Icons.sick_outlined,
                       AppColors.sakitBg,
@@ -715,11 +1070,13 @@ class _StatistikSection extends StatelessWidget {
                   Expanded(
                     child: _statBox(
                       'Alpa',
-                      '0',
+                      '$alpaCount',
                       'Hari',
                       Icons.cancel_outlined,
-                      AppColors.hadirBg,
-                      AppColors.hadir,
+                      alpaCount > 0
+                          ? const Color(0xFFFEE2E2)
+                          : AppColors.hadirBg,
+                      alpaCount > 0 ? AppColors.error : AppColors.hadir,
                     ),
                   ),
                 ],
@@ -829,6 +1186,14 @@ class _RiwayatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final IconData statusIcon = switch (item.status) {
+      'Hadir' || 'Tepat Waktu' => Icons.check,
+      'Terlambat' => Icons.schedule,
+      'Izin' => Icons.calendar_today,
+      'Sakit' => Icons.sick,
+      _ => Icons.close,
+    };
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -915,11 +1280,7 @@ class _RiwayatCard extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        item.status == 'Hadir'
-                            ? Icons.check
-                            : item.status == 'Izin'
-                            ? Icons.calendar_today
-                            : Icons.sick,
+                        statusIcon,
                         size: 10,
                         color: item.statusColor,
                       ),

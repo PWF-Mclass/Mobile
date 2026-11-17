@@ -1,17 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
+import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/label_required.dart';
 import '../../widgets/primary_button.dart';
-import '../../widgets/app_snackbar.dart';
 import 'new_password_screen.dart';
 
 class OtpVerificationPage extends StatefulWidget {
   final String email;
+  final String? devOtp;
 
-  const OtpVerificationPage({super.key, required this.email});
+  const OtpVerificationPage({
+    super.key,
+    required this.email,
+    this.devOtp,
+  });
 
   @override
   State<OtpVerificationPage> createState() => _OtpVerificationPageState();
@@ -22,10 +28,13 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   late List<TextEditingController> _controllers;
   late List<FocusNode> _focusNodes;
   bool _isLoading = false;
+  bool _isResending = false;
+  String? _currentDevOtp;
 
   @override
   void initState() {
     super.initState();
+    _currentDevOtp = widget.devOtp;
     _controllers = List.generate(_otpLength, (_) => TextEditingController());
     _focusNodes = List.generate(_otpLength, (_) => FocusNode());
   }
@@ -41,32 +50,75 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     super.dispose();
   }
 
-  void _handleKirim() {
+  Future<void> _handleKirim() async {
     final otp = _controllers.map((c) => c.text).join();
 
     if (otp.length < _otpLength) {
       AppSnackBar.show(
         context,
-        'Isi semua $_otpLength digit kode OTP',
+        'Kode OTP harus 6 digit.',
         isError: true,
       );
       return;
     }
 
-    if (otp != '123456') {
-      AppSnackBar.show(context, 'Kode OTP salah. Coba lagi.', isError: true);
-      return;
-    }
-
     setState(() => _isLoading = true);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    try {
+      final result = await AuthService.instance.verifyPasswordResetOtp(
+        email: widget.email,
+        otp: otp,
+      );
       if (!mounted) return;
       setState(() => _isLoading = false);
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const NewPasswordPage()),
+        MaterialPageRoute(
+          builder: (_) => NewPasswordPage(resetToken: result.resetToken),
+        ),
       );
-    });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Verifikasi OTP gagal: $error',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleResendOtp() async {
+    if (_isResending) return;
+    setState(() => _isResending = true);
+    try {
+      final result = await AuthService.instance.requestPasswordResetOtp(
+        email: widget.email,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isResending = false;
+        if (result.devOtp != null) {
+          _currentDevOtp = result.devOtp;
+        }
+      });
+      AppSnackBar.show(context, 'Kode OTP baru telah dikirim.');
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isResending = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isResending = false);
+      AppSnackBar.show(
+        context,
+        'Gagal mengirim ulang OTP: $error',
+        isError: true,
+      );
+    }
   }
 
   @override
@@ -194,7 +246,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                       }),
                     ),
 
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 24),
 
                     PrimaryButton(
                       text: 'Kirim',
@@ -203,18 +255,38 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                       onPressed: _handleKirim,
                     ),
 
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
 
                     Center(
-                      child: Text(
-                        'Kode untuk testing: 123456',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textHint,
-                          fontStyle: FontStyle.italic,
+                      child: TextButton(
+                        onPressed: _isResending ? null : _handleResendOtp,
+                        child: Text(
+                          _isResending
+                              ? 'Mengirim ulang...'
+                              : 'Kirim Ulang Kode OTP',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ),
+
+                    if (_currentDevOtp != null &&
+                        _currentDevOtp!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Center(
+                        child: Text(
+                          'Kode OTP Dev: $_currentDevOtp',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textHint,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

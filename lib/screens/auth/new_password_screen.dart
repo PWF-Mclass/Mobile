@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
+
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
+import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/custom_textfield.dart';
 import '../../widgets/label_required.dart';
 import '../../widgets/primary_button.dart';
-import '../../widgets/app_snackbar.dart';
 
 class NewPasswordPage extends StatefulWidget {
-  const NewPasswordPage({super.key});
+  final String resetToken;
+
+  const NewPasswordPage({
+    super.key,
+    this.resetToken = '',
+  });
 
   @override
   State<NewPasswordPage> createState() => _NewPasswordPageState();
@@ -27,29 +34,67 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
     super.dispose();
   }
 
-  void _handleKirim() {
+  Future<void> _handleKirim() async {
     final password = _passwordController.text;
     final konfirmasi = _konfirmasiController.text;
 
     if (password.isEmpty) {
-      AppSnackBar.show(context, 'Password baru tidak boleh kosong', isError: true);
+      AppSnackBar.show(
+        context,
+        'Password baru tidak boleh kosong',
+        isError: true,
+      );
       return;
     }
-    if (password.length < 6) {
-      AppSnackBar.show(context, 'Password minimal 6 karakter', isError: true);
+    if (password.length < 8) {
+      AppSnackBar.show(
+        context,
+        'Kata sandi minimal 8 karakter.',
+        isError: true,
+      );
+      return;
+    }
+    if (!RegExp(r'[A-Za-z]').hasMatch(password) ||
+        !RegExp(r'[0-9]').hasMatch(password)) {
+      AppSnackBar.show(
+        context,
+        'Kata sandi wajib mengandung kombinasi huruf dan angka.',
+        isError: true,
+      );
       return;
     }
     if (password != konfirmasi) {
-      AppSnackBar.show(context, 'Konfirmasi password tidak cocok', isError: true);
+      AppSnackBar.show(
+        context,
+        'Konfirmasi password tidak cocok',
+        isError: true,
+      );
       return;
     }
 
     setState(() => _isLoading = true);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    try {
+      await AuthService.instance.resetPassword(
+        resetToken: widget.resetToken,
+        newPassword: password,
+        passwordConfirmation: konfirmasi,
+      );
       if (!mounted) return;
       setState(() => _isLoading = false);
       _showSuccessDialog();
-    });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Gagal memperbarui kata sandi: $error',
+        isError: true,
+      );
+    }
   }
 
   void _showSuccessDialog() {
@@ -192,7 +237,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
                     const SizedBox(height: 8),
                     CustomTextField(
                       controller: _passwordController,
-                      hint: 'Masukkan Kata Sandi',
+                      hint: 'Min. 8 karakter (huruf & angka)',
                       icon: Icons.lock_outline,
                       obscure: _obscurePassword,
                       suffixIcon: IconButton(
@@ -213,7 +258,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
                     const SizedBox(height: 8),
                     CustomTextField(
                       controller: _konfirmasiController,
-                      hint: 'Masukkan Kata Sandi',
+                      hint: 'Masukkan Ulang Kata Sandi',
                       icon: Icons.lock_outline,
                       obscure: _obscureKonfirmasi,
                       suffixIcon: IconButton(

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/auth_brand_header.dart';
@@ -26,13 +28,9 @@ class _RegisterPageState extends State<RegisterPage>
   bool _obscureKonfirmasi = true;
   bool _isLoading = false;
 
-  // ==== STATE UNTUK PASSWORD STRENGTH ====
-  double _passwordStrength = 0.0; // 0.0 sampai 1.0
+  double _passwordStrength = 0.0;
   String _passwordStrengthText = '';
   Color _passwordStrengthColor = Colors.transparent;
-
-  // Simulasi daftar NISN yang sudah terdaftar
-  final List<String> _registeredNisn = ['1234567890', '0987654321'];
 
   late AnimationController _animationController;
   late Animation<Offset> _slideAnimation;
@@ -55,8 +53,6 @@ class _RegisterPageState extends State<RegisterPage>
         );
 
     _animationController.forward();
-
-    // Listener untuk cek kekuatan password setiap kali diketik
     _passwordController.addListener(_checkPasswordStrength);
   }
 
@@ -72,34 +68,25 @@ class _RegisterPageState extends State<RegisterPage>
     super.dispose();
   }
 
-  // ==== LOGIKA PASSWORD STRENGTH ====
   void _checkPasswordStrength() {
     final password = _passwordController.text;
     double strength = 0.0;
 
+    final hasLetters = RegExp(r'[A-Za-z]').hasMatch(password);
+    final hasDigits = RegExp(r'[0-9]').hasMatch(password);
+    final hasUpperAndLower =
+        RegExp(r'[A-Z]').hasMatch(password) &&
+        RegExp(r'[a-z]').hasMatch(password);
+    final hasSpecial = RegExp(r'[!@#$%^&*(),.?":{}|<>]').hasMatch(password);
+
     if (password.isEmpty) {
       strength = 0.0;
-    } else if (password.length < 6) {
-      strength = 0.33; // Lemah
+    } else if (password.length < 8 || !hasLetters || !hasDigits) {
+      strength = 0.33; // Lemah (belum memenuhi kebijakan backend >= 8 & huruf+angka)
+    } else if (hasUpperAndLower && (hasSpecial || password.length >= 10)) {
+      strength = 1.0; // Kuat
     } else {
-      // Cek apakah ada huruf besar, huruf kecil, angka, dan simbol
-      final hasUppercase = password.contains(RegExp(r'[A-Z]'));
-      final hasDigits = password.contains(RegExp(r'[0-9]'));
-      final hasLowercase = password.contains(RegExp(r'[a-z]'));
-      final hasSpecial = password.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'));
-
-      final typesCount = [
-        hasUppercase,
-        hasDigits,
-        hasLowercase,
-        hasSpecial,
-      ].where((e) => e).length;
-
-      if (typesCount >= 3 && password.length >= 8) {
-        strength = 1.0; // Kuat
-      } else {
-        strength = 0.66; // Sedang
-      }
+      strength = 0.66; // Sedang
     }
 
     setState(() {
@@ -121,52 +108,80 @@ class _RegisterPageState extends State<RegisterPage>
   }
 
   Future<void> _handleRegister() async {
-    // Validasi Form (Wajib isi)
     if (!_formKey.currentState!.validate()) {
       return;
     }
 
-    // Validasi tambahan: Minimal password "Sedang"
     if (_passwordStrength < 0.66) {
       AppSnackBar.show(
         context,
-        'Password terlalu lemah. Mohon gunakan kombinasi huruf dan angka.',
+        'Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka.',
         isError: true,
       );
       return;
     }
 
+    final name = _namaController.text.trim();
     final nisn = _nisnController.text.trim();
-
-    if (_registeredNisn.contains(nisn)) {
-      AppSnackBar.show(
-        context,
-        'NISN ini sudah terdaftar. Silakan login.',
-        isError: true,
-      );
-      return;
-    }
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final konfirmasi = _konfirmasiController.text;
 
     FocusScope.of(context).unfocus();
-
-    final faceStepCompleted = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => const FaceRegistrationScreen()),
-    );
-    if (!mounted || faceStepCompleted != true) return;
-
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 1200));
-    if (!mounted) return;
-    setState(() => _isLoading = false);
 
-    AppSnackBar.show(
-      context,
-      'Simulasi selesai. Data belum disimpan ke server. Silakan login.',
-    );
+    try {
+      // 1. Daftarkan akun siswa ke POST /api/auth/mobile/register
+      await AuthService.instance.register(
+        name: name,
+        nisn: nisn,
+        email: email,
+        password: password,
+        passwordConfirmation: konfirmasi,
+      );
 
-    await Future.delayed(const Duration(milliseconds: 1000));
-    if (mounted) Navigator.pop(context);
+      // 2. Login otomatis agar token tersedia untuk langkah pendaftaran wajah (POST /api/face/enroll)
+      await AuthService.instance
+          .login(identifier: nisn, password: password)
+          .catchError((_) => <String, dynamic>{});
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      // 3. Lanjutkan ke Langkah 2: Pendaftaran Wajah (US-10)
+      final faceStepCompleted = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => const FaceRegistrationScreen()),
+      );
+      if (!mounted) return;
+
+      if (faceStepCompleted == true) {
+        AppSnackBar.show(
+          context,
+          'Registrasi siswa & pendaftaran wajah berhasil! Silakan masuk.',
+        );
+      } else {
+        AppSnackBar.show(
+          context,
+          'Registrasi siswa berhasil. Silakan masuk menggunakan akun Anda.',
+        );
+      }
+
+      await Future.delayed(const Duration(milliseconds: 700));
+      if (mounted) Navigator.pop(context);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Pendaftaran gagal: $error',
+        isError: true,
+      );
+    }
   }
 
   @override
@@ -189,7 +204,6 @@ class _RegisterPageState extends State<RegisterPage>
       ),
       body: Stack(
         children: [
-          // ==== LAYER 1: HEADER ====
           Positioned(
             top: 0,
             left: 0,
@@ -206,7 +220,6 @@ class _RegisterPageState extends State<RegisterPage>
             ),
           ),
 
-          // ==== LAYER 2: PANEL PUTIH ====
           Align(
             alignment: Alignment.bottomCenter,
             child: SlideTransition(
@@ -227,7 +240,7 @@ class _RegisterPageState extends State<RegisterPage>
                     topLeft: Radius.circular(40),
                     topRight: Radius.circular(40),
                   ),
-                  boxShadow: [
+                  boxShadow: const [
                     BoxShadow(
                       color: Colors.black12,
                       blurRadius: 20,
@@ -251,7 +264,6 @@ class _RegisterPageState extends State<RegisterPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // ==== INPUT NAMA ====
                           _buildLabel('Nama Lengkap'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -265,7 +277,6 @@ class _RegisterPageState extends State<RegisterPage>
                           ),
                           const SizedBox(height: 16),
 
-                          // ==== INPUT NISN ====
                           _buildLabel('NISN'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -273,11 +284,15 @@ class _RegisterPageState extends State<RegisterPage>
                             hint: 'Masukkan 10 Digit NISN',
                             icon: Icons.badge_outlined,
                             keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(10),
+                            ],
                             validator: (value) {
                               if (value == null || value.trim().isEmpty) {
                                 return 'Wajib di isi';
                               }
-                              if (value.trim().length != 10) {
+                              if (!RegExp(r'^\d{10}$').hasMatch(value.trim())) {
                                 return 'NISN harus 10 digit';
                               }
                               return null;
@@ -285,7 +300,6 @@ class _RegisterPageState extends State<RegisterPage>
                           ),
                           const SizedBox(height: 16),
 
-                          // ==== INPUT EMAIL ====
                           _buildLabel('Email'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -297,7 +311,8 @@ class _RegisterPageState extends State<RegisterPage>
                               if (value == null || value.trim().isEmpty) {
                                 return 'Wajib di isi';
                               }
-                              if (!value.contains('@')) {
+                              if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                                  .hasMatch(value.trim())) {
                                 return 'Format email tidak valid';
                               }
                               return null;
@@ -305,12 +320,11 @@ class _RegisterPageState extends State<RegisterPage>
                           ),
                           const SizedBox(height: 16),
 
-                          // ==== INPUT PASSWORD ====
                           _buildLabel('Password Baru'),
                           const SizedBox(height: 8),
                           _buildTextField(
                             controller: _passwordController,
-                            hint: 'Masukkan Kata Sandi',
+                            hint: 'Min. 8 karakter (huruf & angka)',
                             icon: Icons.lock_outline,
                             obscure: _obscurePassword,
                             suffixIcon: IconButton(
@@ -329,14 +343,17 @@ class _RegisterPageState extends State<RegisterPage>
                               if (value == null || value.trim().isEmpty) {
                                 return 'Wajib di isi';
                               }
-                              if (value.trim().length < 6) {
-                                return 'Minimal 6 karakter';
+                              if (value.length < 8) {
+                                return 'Kata sandi minimal 8 karakter.';
+                              }
+                              if (!RegExp(r'[A-Za-z]').hasMatch(value) ||
+                                  !RegExp(r'[0-9]').hasMatch(value)) {
+                                return 'Wajib mengandung huruf dan angka.';
                               }
                               return null;
                             },
                           ),
 
-                          // ==== INDIKATOR PASSWORD STRENGTH ====
                           if (_passwordController.text.isNotEmpty) ...[
                             const SizedBox(height: 8),
                             Row(
@@ -370,7 +387,6 @@ class _RegisterPageState extends State<RegisterPage>
 
                           const SizedBox(height: 16),
 
-                          // ==== INPUT KONFIRMASI PASSWORD ====
                           _buildLabel('Konfirmasi Password'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -402,7 +418,6 @@ class _RegisterPageState extends State<RegisterPage>
                           ),
                           const SizedBox(height: 30),
 
-                          // ==== TOMBOL REGISTER ====
                           SizedBox(
                             height: 52,
                             child: ElevatedButton(
@@ -439,7 +454,6 @@ class _RegisterPageState extends State<RegisterPage>
                           ),
                           const SizedBox(height: 20),
 
-                          // ==== LINK LOGIN ====
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -503,6 +517,7 @@ class _RegisterPageState extends State<RegisterPage>
     required IconData icon,
     bool obscure = false,
     TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
     Widget? suffixIcon,
     String? Function(String?)? validator,
   }) {
@@ -510,6 +525,7 @@ class _RegisterPageState extends State<RegisterPage>
       controller: controller,
       obscureText: obscure,
       keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
       validator: validator,
       style: const TextStyle(
         fontFamily: 'PlusJakartaSans',
@@ -531,7 +547,6 @@ class _RegisterPageState extends State<RegisterPage>
         ),
         prefixIcon: Icon(icon, color: AppColors.textSecondary, size: 20),
         suffixIcon: suffixIcon,
-
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,

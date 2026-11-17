@@ -3,15 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/student_profile.dart';
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
-import '../../widgets/blur_background.dart';
-import '../../widgets/attendance_reminder_dialog.dart';
 import '../../widgets/app_header.dart';
+import '../../widgets/app_snackbar.dart';
+import '../../widgets/attendance_reminder_dialog.dart';
+import '../../widgets/blur_background.dart';
 import '../../widgets/profile_avatar.dart';
 import '../../widgets/school_location_map.dart';
+import '../auth/face_registration_screen.dart';
+import 'map_picker_screen.dart';
 import 'scan_wajah_screen.dart';
 import 'surat_izin_screen.dart';
-import 'map_picker_screen.dart'; // Import Map Picker yang baru
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -24,17 +27,141 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _reminderShown = false;
   String _locationStatus = 'Mendeteksi lokasi...';
 
+  static const _monthNamesId = [
+    '',
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+
+  static const _dayNamesId = [
+    '',
+    'Senin',
+    'Selasa',
+    'Rabu',
+    'Kamis',
+    'Jumat',
+    'Sabtu',
+    'Minggu',
+  ];
+
   @override
   void initState() {
     super.initState();
-    // Simulasi auto-pop-up reminder setelah 3 detik
-    Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
-      if (!_reminderShown) {
-        _reminderShown = true;
-        showAttendanceReminderDialog(context);
+    _refreshDashboardData();
+  }
+
+  Future<void> _refreshDashboardData() async {
+    if (!AuthService.instance.isAuthenticated) return;
+
+    await Future.wait([
+      AuthService.instance
+          .fetchStudentProfile()
+          .catchError((_) => <String, dynamic>{}),
+      AuthService.instance.fetchSchoolConfig().catchError(
+        (_) => SchoolConfigData.fallback,
+      ),
+      AuthService.instance.fetchFaceStatus().catchError(
+        (_) => const FaceEnrollmentStatus(enrolled: false, samples: 0),
+      ),
+      AuthService.instance.fetchTodayAttendance().catchError((_) => null),
+    ]);
+
+    if (!mounted) return;
+    final today = AuthService.instance.todayAttendance;
+    if (today != null && today.needsLateReason && !_reminderShown) {
+      _reminderShown = true;
+      await showAttendanceReminderDialog(
+        context,
+        recordId: today.recordId,
+        checkInTimeWib: today.checkInTimeWib,
+        lateAfterTimeWib: today.lateAfterTime,
+        lateMinutes: today.lateMinutes ?? 1,
+      );
+    }
+  }
+
+  String _formatDateIndonesian(String? rawYmd) {
+    final nowWib = DateTime.now().toUtc().add(const Duration(hours: 7));
+    DateTime date = nowWib;
+    if (rawYmd != null && rawYmd.length >= 10) {
+      final parsed = DateTime.tryParse(rawYmd.substring(0, 10));
+      if (parsed != null) {
+        date = parsed;
       }
-    });
+    }
+    final dayName = _dayNamesId[date.weekday];
+    final monthName = _monthNamesId[date.month];
+    return '$dayName, ${date.day} $monthName ${date.year}';
+  }
+
+  String _currentWibHm() {
+    final nowWib = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final hh = nowWib.hour.toString().padLeft(2, '0');
+    final mm = nowWib.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  Future<void> _handleScanOrEnrollFace() async {
+    final today = AuthService.instance.todayAttendance;
+    if (today != null && today.needsLateReason) {
+      await showAttendanceReminderDialog(
+        context,
+        recordId: today.recordId,
+        checkInTimeWib: today.checkInTimeWib,
+        lateAfterTimeWib: today.lateAfterTime,
+        lateMinutes: today.lateMinutes ?? 1,
+      );
+      return;
+    }
+
+    if (today != null && today.hasCheckedIn) {
+      AppSnackBar.show(
+        context,
+        'Anda sudah melakukan presensi masuk hari ini (${today.statusLabel}).',
+      );
+      return;
+    }
+
+    // US-10 AC3: Cek status enrollment wajah sebelum presensi
+    if (AuthService.instance.isAuthenticated &&
+        !AuthService.instance.isFaceEnrolled) {
+      final enrolled = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const FaceRegistrationScreen(
+            title: 'Pendaftaran Wajah (M-FACE)',
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (enrolled != true) {
+        AppSnackBar.show(
+          context,
+          'Anda harus mendaftarkan wajah terlebih dahulu sebelum melakukan presensi.',
+          isError: true,
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ScanWajahScreen()),
+    );
+    if (mounted) {
+      _refreshDashboardData();
+    }
   }
 
   @override
@@ -42,23 +169,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return BlurBackground(
       child: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(context),
-              const SizedBox(height: 20),
-              _buildStudentCard(),
-              const SizedBox(height: 20),
-              _buildTimeCard(),
-              const SizedBox(height: 20),
-              _buildLocationCard(context),
-              const SizedBox(height: 20),
-              _buildPresensiCard(context),
-              const SizedBox(height: 20),
-              _buildActionCards(context),
-            ],
+        child: RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: _refreshDashboardData,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(context),
+                const SizedBox(height: 20),
+                _buildStudentCard(),
+                const SizedBox(height: 20),
+                _buildTimeCard(),
+                const SizedBox(height: 20),
+                _buildLocationCard(context),
+                const SizedBox(height: 20),
+                _buildPresensiCard(context),
+                const SizedBox(height: 20),
+                _buildActionCards(context),
+              ],
+            ),
           ),
         ),
       ),
@@ -67,81 +199,83 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // ==================== HEADER ====================
   Widget _buildHeader(BuildContext context) {
-    return Row(
-      children: [
-        // Avatar
-        const ProfileAvatar(size: 44, borderColor: Colors.white),
-        const SizedBox(width: 14),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Halo, Selamat Pagi! 👋',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textSecondary,
+    return AnimatedBuilder(
+      animation: StudentProfile.instance,
+      builder: (context, _) => Row(
+        children: [
+          const ProfileAvatar(size: 44, borderColor: Colors.white),
+          const SizedBox(width: 14),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Halo, Selamat Pagi! 👋',
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textSecondary,
+                ),
               ),
-            ),
-            Text(
-              StudentProfile.instance.name,
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-                letterSpacing: -0.5,
+              Text(
+                StudentProfile.instance.name,
+                style: const TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                  letterSpacing: -0.5,
+                ),
               ),
-            ),
-          ],
-        ),
-        const Spacer(),
-        const AppNotificationButton(),
-      ],
+            ],
+          ),
+          const Spacer(),
+          const AppNotificationButton(),
+        ],
+      ),
     );
   }
 
   // ==================== STUDENT INFO PILL ====================
   Widget _buildStudentCard() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.badge_outlined,
-                color: AppColors.primary,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'NISN: ${StudentProfile.instance.nisn}',
-                style: TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary.withValues(alpha: 0.8),
+    return AnimatedBuilder(
+      animation: StudentProfile.instance,
+      builder: (context, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.badge_outlined,
+                  color: AppColors.primary,
+                  size: 18,
                 ),
-              ),
-            ],
-          ),
-          AnimatedBuilder(
-            animation: StudentProfile.instance,
-            builder: (context, _) => Container(
+                const SizedBox(width: 8),
+                Text(
+                  'NISN: ${StudentProfile.instance.nisn}',
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
+            ),
+            Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: AppColors.primarySoft,
@@ -157,178 +291,152 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  // ==================== TIME CARD ====================
+  // ==================== TIME & DAILY STATUS CARD (M-STAT) ====================
   Widget _buildTimeCard() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1FA87A), Color(0xFF0B6E4F)],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.access_time_filled_rounded,
-                color: Colors.white70,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Presensi Masuk',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white70,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text(
-                  'Batas: 07.15 WIB',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
+    return AnimatedBuilder(
+      animation: AuthService.instance,
+      builder: (context, _) {
+        final today = AuthService.instance.todayAttendance;
+        final cfg = AuthService.instance.schoolConfig;
+
+        final lateAfter =
+            (today?.lateAfterTime ?? cfg.lateAfter ?? '07:15').replaceAll(
+              ':',
+              '.',
+            );
+        final displayTime = today?.checkInTimeWib ?? _currentWibHm();
+        final displayDate = _formatDateIndonesian(
+          today?.date.isNotEmpty == true ? today!.date : cfg.todayDate,
+        );
+        final statusText = today?.statusLabel ?? 'Belum Presensi';
+        final statusCode = today?.status ?? 'belum_presensi';
+
+        Color badgeTextColor = AppColors.primary;
+        IconData badgeIcon = Icons.check_circle;
+        if (statusCode == 'terlambat') {
+          badgeTextColor = const Color(0xFFE65100);
+          badgeIcon = Icons.warning_amber_rounded;
+        } else if (statusCode == 'alpa') {
+          badgeTextColor = AppColors.error;
+          badgeIcon = Icons.cancel_rounded;
+        } else if (statusCode == 'belum_presensi') {
+          badgeTextColor = const Color(0xFF0B6E4F);
+          badgeIcon = Icons.schedule_rounded;
+        } else if (statusCode == 'izin' || statusCode == 'sakit') {
+          badgeTextColor = const Color(0xFF1976D2);
+          badgeIcon = Icons.description_outlined;
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF1FA87A), Color(0xFF0B6E4F)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.3),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Text(
-            '06:30',
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 52,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-              height: 1,
-              letterSpacing: -2,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(
-                Icons.calendar_today_rounded,
-                color: Colors.white70,
-                size: 14,
-              ),
-              const SizedBox(width: 6),
-              const Expanded(
-                child: Text(
-                  'Senin, 24 Maret 2026',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+              Row(
+                children: [
+                  const Icon(
+                    Icons.access_time_filled_rounded,
                     color: Colors.white70,
+                    size: 18,
                   ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.check_circle,
-                      size: 14,
-                      color: AppColors.primary,
-                    ),
-                    SizedBox(width: 6),
-                    Text(
-                      'Tepat Waktu',
-                      style: TextStyle(
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      today?.hasCheckedIn == true
+                          ? 'Waktu Presensi Masuk'
+                          : 'Presensi Masuk',
+                      style: const TextStyle(
                         fontFamily: 'PlusJakartaSans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white70,
                       ),
                     ),
-                  ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      'Batas: $lateAfter WIB',
+                      style: const TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                displayTime,
+                style: const TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 52,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  height: 1,
+                  letterSpacing: -2,
                 ),
               ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ==================== LOCATION CARD (Terhubung ke Maps) ====================
-  Widget _buildLocationCard(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Column(
-          children: [
-            // Peta lokasi sekolah
-            SizedBox(
-              height: 180,
-              child: Stack(
-                fit: StackFit.expand,
+              const SizedBox(height: 10),
+              Row(
                 children: [
-                  SchoolLocationMap(
-                    initialZoom: 16,
-                    onLocationStatusChanged: (status) {
-                      if (mounted && _locationStatus != status) {
-                        setState(() => _locationStatus = status);
-                      }
-                    },
+                  const Icon(
+                    Icons.calendar_today_rounded,
+                    color: Colors.white70,
+                    size: 14,
                   ),
-                  Positioned(
-                    top: 12,
-                    left: 12,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      displayDate,
+                      style: const TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: today?.needsLateReason == true
+                        ? () => showAttendanceReminderDialog(
+                            context,
+                            recordId: today!.recordId,
+                            checkInTimeWib: today.checkInTimeWib,
+                            lateAfterTimeWib: today.lateAfterTime,
+                            lateMinutes: today.lateMinutes ?? 1,
+                          )
+                        : null,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -337,262 +445,410 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.1),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
                       ),
-                      child: const Row(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.my_location,
+                            badgeIcon,
                             size: 14,
-                            color: AppColors.primary,
+                            color: badgeTextColor,
                           ),
-                          SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
-                            'Radius sekolah 50m',
+                            statusText,
                             style: TextStyle(
                               fontFamily: 'PlusJakartaSans',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: badgeTextColor,
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  Positioned(
-                    bottom: 12,
-                    right: 12,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const MapPickerScreen(),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ==================== LOCATION CARD (Terhubung ke /api/school/config) ====================
+  Widget _buildLocationCard(BuildContext context) {
+    return AnimatedBuilder(
+      animation: AuthService.instance,
+      builder: (context, _) {
+        final cfg = AuthService.instance.schoolConfig;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 180,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      SchoolLocationMap(
+                        initialZoom: 16,
+                        onLocationStatusChanged: (status) {
+                          if (mounted && _locationStatus != status) {
+                            setState(() => _locationStatus = status);
+                          }
+                        },
+                      ),
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
                           ),
-                        );
-                      },
-                      icon: const Icon(Icons.open_in_full_rounded, size: 16),
-                      label: const Text('Buka peta'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: AppColors.primary,
-                        elevation: 2,
-                        visualDensity: VisualDensity.compact,
-                        textStyle: const TextStyle(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.1),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.my_location,
+                                size: 14,
+                                color: AppColors.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Radius sekolah ${cfg.radiusMeters.round()}m',
+                                style: const TextStyle(
+                                  fontFamily: 'PlusJakartaSans',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        bottom: 12,
+                        right: 12,
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const MapPickerScreen(),
+                              ),
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.open_in_full_rounded,
+                            size: 16,
+                          ),
+                          label: const Text('Buka peta'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: AppColors.primary,
+                            elevation: 2,
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.location_on_rounded,
+                          color: AppColors.primary,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              cfg.schoolName,
+                              style: const TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _locationStatus,
+                              style: const TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _refreshDashboardData,
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ==================== PRESENSI CARD (Terhubung ke M-FACE & M-ATT) ====================
+  Widget _buildPresensiCard(BuildContext context) {
+    return AnimatedBuilder(
+      animation: AuthService.instance,
+      builder: (context, _) {
+        final isAuth = AuthService.instance.isAuthenticated;
+        final isEnrolled = AuthService.instance.isFaceEnrolled;
+        final faceStatus = AuthService.instance.faceStatus;
+        final today = AuthService.instance.todayAttendance;
+        final hasCheckedIn = today?.hasCheckedIn == true;
+        final needsLateReason = today?.needsLateReason == true;
+        final needsEnrollment = isAuth && !isEnrolled && !hasCheckedIn;
+
+        return Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              if (isAuth) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isEnrolled
+                        ? AppColors.primarySoft
+                        : const Color(0xFFFFF3E0),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isEnrolled
+                            ? Icons.verified_user_rounded
+                            : Icons.warning_amber_rounded,
+                        size: 15,
+                        color: isEnrolled
+                            ? AppColors.primary
+                            : const Color(0xFFE65100),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        isEnrolled
+                            ? 'Biometrik Wajah Aktif (${faceStatus?.samples ?? 3} Sampel)'
+                            : 'Wajah Belum Terdaftar (Wajib Enrollment)',
+                        style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
+                          color: isEnrolled
+                              ? AppColors.primary
+                              : const Color(0xFFE65100),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 140,
+                    height: 140,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.primarySoft.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  Container(
+                    width: 110,
+                    height: 110,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.3),
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.primary.withValues(alpha: 0.1),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: Icon(
+                        hasCheckedIn
+                            ? Icons.verified_rounded
+                            : Icons.face_retouching_natural_rounded,
+                        size: 60,
+                        color: AppColors.primary,
                       ),
                     ),
                   ),
                 ],
               ),
-            ),
-            // Info Lokasi
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySoft,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.location_on_rounded,
-                      color: AppColors.primary,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Gedung Utama MTs. Al-Ma\'arif 02',
-                          style: TextStyle(
-                            fontFamily: 'PlusJakartaSans',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          _locationStatus,
-                          style: TextStyle(
-                            fontFamily: 'PlusJakartaSans',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const MapPickerScreen(),
-                        ),
-                      );
-                    },
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ==================== PRESENSI CARD (Terhubung ke Kamera) ====================
-  Widget _buildPresensiCard(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 140,
-                height: 140,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.primarySoft.withValues(alpha: 0.4),
+              const SizedBox(height: 16),
+              Text(
+                hasCheckedIn
+                    ? 'Presensi Hari Ini Tercatat!'
+                    : needsEnrollment
+                    ? 'Daftarkan Wajah Anda'
+                    : 'Siap untuk Absen?',
+                style: const TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
                 ),
               ),
-              Container(
-                width: 110,
-                height: 110,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white,
-                  border: Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.3),
-                    width: 2,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.1),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
+              const SizedBox(height: 6),
+              Text(
+                hasCheckedIn
+                    ? 'Tercatat ${today?.statusLabel} pada pukul ${today?.checkInTimeWib ?? '--:--'} WIB.'
+                    : needsEnrollment
+                    ? 'Anda belum mendaftarkan sampel wajah referensi. Daftarkan 3–5 foto wajah terlebih dahulu.'
+                    : 'Pastikan wajah terlihat jelas dan berada di dalam radius sekolah.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
                 ),
-                child: const Center(
-                  child: Icon(
-                    Icons.face_retouching_natural_rounded,
-                    size: 60,
-                    color: AppColors.primary,
+              ),
+              const SizedBox(height: 20),
+              GestureDetector(
+                onTap: _handleScanOrEnrollFace,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: hasCheckedIn && !needsLateReason
+                          ? const [Color(0xFF4F7A68), Color(0xFF3E6354)]
+                          : const [
+                              AppColors.buttonGradientStart,
+                              AppColors.buttonGradientEnd,
+                            ],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.3),
+                        blurRadius: 12,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        needsLateReason
+                            ? Icons.edit_note_rounded
+                            : hasCheckedIn
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.camera_front_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        needsLateReason
+                            ? 'Isi Alasan Keterlambatan'
+                            : hasCheckedIn
+                            ? 'Sudah Presensi (${today?.statusLabel})'
+                            : needsEnrollment
+                            ? 'Daftarkan Wajah Sekarang'
+                            : 'Scan Wajah Sekarang',
+                        style: const TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          const Text(
-            'Siap untuk Absen?',
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Pastikan wajah terlihat jelas dan berada di dalam radius sekolah.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textSecondary,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 20),
-          GestureDetector(
-            onTap: () {
-              // Navigasi ke Kamera Scan Wajah
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ScanWajahScreen()),
-              );
-            },
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [
-                    AppColors.buttonGradientStart,
-                    AppColors.buttonGradientEnd,
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.camera_front_rounded,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                  SizedBox(width: 10),
-                  Text(
-                    'Scan Wajah Sekarang',
-                    style: TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 

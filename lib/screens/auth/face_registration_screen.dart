@@ -4,45 +4,90 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_snackbar.dart';
 
 class FaceRegistrationScreen extends StatefulWidget {
-  const FaceRegistrationScreen({super.key});
+  const FaceRegistrationScreen({
+    super.key,
+    this.title = 'Langkah 2 dari 2',
+  });
+
+  final String title;
 
   @override
   State<FaceRegistrationScreen> createState() => _FaceRegistrationScreenState();
 }
 
 class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
-  static const List<_FacePose> _poses = [
+  static const int _minSamples = 3;
+  static const int _maxSamples = 5;
+
+  static const List<_FacePose> _allPoses = [
     _FacePose(
       title: 'Hadap ke depan',
       instruction:
-          'Posisikan seluruh wajah di tengah oval dan lihat ke kamera.',
+          'Posisikan seluruh wajah di tengah oval dan lihat lurus ke kamera.',
       icon: Icons.face_retouching_natural_rounded,
     ),
     _FacePose(
       title: 'Hadap ke kanan',
-      instruction: 'Putar kepala perlahan ke kanan, tetap di dalam oval.',
+      instruction: 'Putar kepala sedikit ke kanan, tetap di dalam oval.',
       icon: Icons.turn_right_rounded,
     ),
     _FacePose(
       title: 'Hadap ke kiri',
-      instruction: 'Putar kepala perlahan ke kiri, tetap di dalam oval.',
+      instruction: 'Putar kepala sedikit ke kiri, tetap di dalam oval.',
       icon: Icons.turn_left_rounded,
+    ),
+    _FacePose(
+      title: 'Ekspresi netral (Opsional 4)',
+      instruction:
+          'Tatap lurus ke kamera dengan ekspresi netral dan pencahayaan merata.',
+      icon: Icons.sentiment_neutral_rounded,
+    ),
+    _FacePose(
+      title: 'Senyum ringan (Opsional 5)',
+      instruction:
+          'Tatap lurus ke kamera untuk sampel tambahan ke-5.',
+      icon: Icons.sentiment_satisfied_alt_rounded,
     ),
   ];
 
   final List<Uint8List> _photos = [];
+  final Map<int, String> _rejectedReasonsByIndex = {};
   CameraController? _cameraController;
+  int _targetSamples = _minSamples;
   int _currentPose = 0;
   bool _hasConsented = false;
   bool _cameraStarted = false;
   bool _isCameraInitialized = false;
   bool _isInitializingCamera = false;
   bool _isCapturing = false;
+  bool _isSubmitting = false;
   String? _cameraError;
+  FaceEnrollmentStatus? _existingStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentFaceStatus();
+  }
+
+  Future<void> _loadCurrentFaceStatus() async {
+    if (!AuthService.instance.isAuthenticated) return;
+    try {
+      final status = await AuthService.instance.fetchFaceStatus();
+      if (!mounted) return;
+      setState(() {
+        _existingStatus = status;
+        if (status.consentAt != null) {
+          _hasConsented = true;
+        }
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -72,12 +117,15 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
       final frontCamera = cameras.where(
         (camera) => camera.lensDirection == CameraLensDirection.front,
       );
-      if (frontCamera.isEmpty) {
-        throw StateError('Kamera depan tidak tersedia di perangkat ini.');
+      if (frontCamera.isEmpty && cameras.isEmpty) {
+        throw StateError('Kamera tidak tersedia di perangkat ini.');
       }
 
+      final selectedCamera =
+          frontCamera.isNotEmpty ? frontCamera.first : cameras.first;
+
       final controller = CameraController(
-        frontCamera.first,
+        selectedCamera,
         ResolutionPreset.medium,
         enableAudio: false,
       );
@@ -106,8 +154,7 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
     if (normalized.contains('permission') ||
         normalized.contains('denied') ||
         normalized.contains('notallowederror')) {
-      return 'Izin kamera belum diberikan. Izinkan kamera untuk localhost di '
-          'pengaturan situs browser, lalu tekan "Coba lagi".';
+      return 'Izin kamera belum diberikan. Izinkan akses kamera lalu tekan "Coba lagi".';
     }
     return 'Kamera tidak dapat dibuka: $details';
   }
@@ -122,14 +169,19 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
     try {
       final image = await controller.takePicture();
       final bytes = await image.readAsBytes();
-      final isLastPose = _currentPose == _poses.length - 1;
+      final isLastPose = _currentPose >= _targetSamples - 1;
       if (isLastPose) {
         await controller.dispose();
       }
       if (!mounted) return;
 
       setState(() {
-        _photos.add(bytes);
+        if (_currentPose < _photos.length) {
+          _photos[_currentPose] = bytes;
+        } else {
+          _photos.add(bytes);
+        }
+        _rejectedReasonsByIndex.remove(_currentPose);
         _currentPose++;
         _isCapturing = false;
         if (isLastPose) {
@@ -147,12 +199,77 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
   Future<void> _retakeFrom(int poseIndex) async {
     setState(() {
       _photos.removeRange(poseIndex, _photos.length);
+      _rejectedReasonsByIndex.removeWhere((k, _) => k >= poseIndex);
       _currentPose = poseIndex;
     });
     await _initializeCamera();
   }
 
-  void _finish() {
+  Future<void> _addExtraSample() async {
+    if (_targetSamples >= _maxSamples) return;
+    setState(() {
+      _targetSamples++;
+      _currentPose = _photos.length;
+    });
+    await _initializeCamera();
+  }
+
+  Future<void> _finish() async {
+    if (_isSubmitting) return;
+    if (!_hasConsented) {
+      AppSnackBar.show(
+        context,
+        'Anda wajib menyetujui penggunaan data biometrik wajah.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (AuthService.instance.isAuthenticated && _photos.length >= _minSamples) {
+      setState(() {
+        _isSubmitting = true;
+        _rejectedReasonsByIndex.clear();
+      });
+      try {
+        final result = await AuthService.instance.enrollFace(
+          photos: _photos,
+          consent: _hasConsented,
+        );
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        AppSnackBar.show(
+          context,
+          'Pendaftaran wajah berhasil (${result.samplesAccepted} sampel diterima).',
+        );
+        Navigator.pop(context, true);
+        return;
+      } on ApiException catch (error) {
+        if (!mounted) return;
+        final rawRejected = error.details['rejected'];
+        final rejectedMap = <int, String>{};
+        if (rawRejected is List) {
+          for (final item in rawRejected.whereType<Map<String, dynamic>>()) {
+            final parsed = FaceEnrollmentRejectedItem.fromJson(item);
+            rejectedMap[parsed.index] = parsed.reasonLabel;
+          }
+        }
+        setState(() {
+          _isSubmitting = false;
+          _rejectedReasonsByIndex.addAll(rejectedMap);
+        });
+        AppSnackBar.show(context, error.message, isError: true);
+        return;
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _isSubmitting = false);
+        AppSnackBar.show(
+          context,
+          'Gagal mengunggah pendaftaran wajah: $error',
+          isError: true,
+        );
+        return;
+      }
+    }
     Navigator.pop(context, true);
   }
 
@@ -168,15 +285,17 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: () => Navigator.pop(context, false),
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => Navigator.pop(context, false),
                     icon: const Icon(Icons.arrow_back_ios_new_rounded),
                     color: AppColors.primary,
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Langkah 2 dari 2',
+                      widget.title,
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontFamily: 'PlusJakartaSans',
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -191,14 +310,14 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
               child: Row(
-                children: List.generate(_poses.length, (index) {
+                children: List.generate(_targetSamples, (index) {
                   final isComplete = index < _photos.length;
                   final isCurrent = index == _currentPose && _cameraStarted;
                   return Expanded(
                     child: Container(
                       height: 5,
                       margin: EdgeInsets.only(
-                        right: index == _poses.length - 1 ? 0 : 6,
+                        right: index == _targetSamples - 1 ? 0 : 6,
                       ),
                       decoration: BoxDecoration(
                         color: isComplete || isCurrent
@@ -214,7 +333,7 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
             Expanded(
               child: !_cameraStarted
                   ? _buildIntroduction()
-                  : _currentPose == _poses.length
+                  : _currentPose >= _targetSamples
                   ? _buildCompletion()
                   : _buildCaptureStep(),
             ),
@@ -244,18 +363,18 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
           ),
           const SizedBox(height: 24),
           const Text(
-            'Foto wajah',
+            'Pendaftaran Wajah Biometrik',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
-              fontSize: 25,
+              fontSize: 24,
               fontWeight: FontWeight.w900,
               color: AppColors.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
           const Text(
-            'Ambil tiga foto sesuai arahan: menghadap depan, kanan, lalu kiri. '
-            'Pastikan wajah terlihat jelas dan pencahayaan cukup.',
+            'Ambil 3 hingga 5 sampel foto wajah dari kamera langsung: menghadap depan, kanan, dan kiri. '
+            'Sistem AI memvalidasi ketunggalan dan kualitas wajah secara otomatis.',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
               fontSize: 14,
@@ -263,6 +382,37 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
               color: AppColors.textSecondary,
             ),
           ),
+          if (_existingStatus != null && _existingStatus!.enrolled) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    color: AppColors.primary,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Wajah Anda sudah terdaftar (${_existingStatus!.samples} sampel aktif). '
+                      'Pendaftaran ulang akan menggantikan data referensi lama.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(16),
@@ -274,13 +424,13 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
             child: const Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.info_outline_rounded, color: AppColors.primary),
+                Icon(Icons.verified_user_outlined, color: AppColors.primary),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Mode prototipe: foto hanya disimpan sementara di memori '
-                    'selama proses ini. Foto tidak diunggah atau disimpan, '
-                    'dan pose wajah belum dideteksi maupun diverifikasi otomatis.',
+                    'Persetujuan Biometrik (US-10): Vektor embedding wajah dienkripsi '
+                    'menggunakan AES-256-GCM dan hanya dipakai untuk verifikasi '
+                    'presensi otomatis di sekolah.',
                     style: TextStyle(
                       fontFamily: 'PlusJakartaSans',
                       fontSize: 12,
@@ -302,7 +452,7 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
             controlAffinity: ListTileControlAffinity.leading,
             activeColor: AppColors.primary,
             title: const Text(
-              'Saya memahami bahwa ini hanya simulasi pengambilan foto.',
+              'Saya menyetujui perekaman dan penggunaan data biometrik wajah untuk keperluan verifikasi presensi M-Class.',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 12,
@@ -341,7 +491,7 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
   }
 
   Widget _buildCaptureStep() {
-    final pose = _poses[_currentPose];
+    final pose = _allPoses[_currentPose];
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       child: Column(
@@ -353,7 +503,7 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Foto ${_currentPose + 1}: ${pose.title}',
+                  'Sampel ${_currentPose + 1}/$_targetSamples: ${pose.title}',
                   style: const TextStyle(
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 16,
@@ -485,23 +635,22 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
           const Icon(
             Icons.check_circle_rounded,
             color: AppColors.primary,
-            size: 64,
+            size: 56,
           ),
-          const SizedBox(height: 12),
-          const Text(
-            'Tiga foto sudah diambil',
+          const SizedBox(height: 10),
+          Text(
+            '${_photos.length} sampel foto siap diunggah',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontFamily: 'PlusJakartaSans',
-              fontSize: 21,
+              fontSize: 20,
               fontWeight: FontWeight.w900,
               color: AppColors.textPrimary,
             ),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Ketuk foto untuk mengambil ulang. Jika mengulang, foto setelahnya '
-            'akan diminta kembali.',
+            'Ketuk foto untuk mengambil ulang. Anda dapat mengirim 3–5 sampel foto wajah ke server.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
@@ -510,39 +659,55 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
               color: AppColors.textSecondary,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           Expanded(
             child: Row(
-              children: List.generate(_poses.length, (index) {
+              children: List.generate(_photos.length, (index) {
+                final rejectReason = _rejectedReasonsByIndex[index];
                 return Expanded(
                   child: Padding(
                     padding: EdgeInsets.only(
-                      right: index == _poses.length - 1 ? 0 : 8,
+                      right: index == _photos.length - 1 ? 0 : 8,
                     ),
                     child: InkWell(
-                      onTap: () => _retakeFrom(index),
+                      onTap: _isSubmitting ? null : () => _retakeFrom(index),
                       borderRadius: BorderRadius.circular(16),
                       child: Column(
                         children: [
                           Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: Image.memory(
-                                _photos[index],
-                                width: double.infinity,
-                                fit: BoxFit.contain,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                border: rejectReason != null
+                                    ? Border.all(
+                                        color: AppColors.error,
+                                        width: 2,
+                                      )
+                                    : null,
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: Image.memory(
+                                  _photos[index],
+                                  width: double.infinity,
+                                  fit: BoxFit.contain,
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           Text(
-                            _poses[index].title,
+                            rejectReason ?? _allPoses[index].title,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
                               fontFamily: 'PlusJakartaSans',
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.textSecondary,
+                              color: rejectReason != null
+                                  ? AppColors.error
+                                  : AppColors.textSecondary,
                             ),
                           ),
                         ],
@@ -553,11 +718,30 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
               }),
             ),
           ),
-          const SizedBox(height: 16),
+          if (_photos.length < _maxSamples) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _isSubmitting ? null : _addExtraSample,
+              icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+              label: Text(
+                'Tambah Sampel Wajah (${_photos.length}/$_maxSamples)',
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: BorderSide(
+                  color: AppColors.primary.withValues(alpha: 0.4),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
           SizedBox(
             height: 52,
             child: ElevatedButton(
-              onPressed: _finish,
+              onPressed: _isSubmitting ? null : _finish,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
@@ -566,24 +750,37 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
                 ),
                 elevation: 0,
               ),
-              child: const Text(
-                'Selesaikan simulasi',
-                style: TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'Foto hanya tersimpan sementara dan akan hilang saat halaman ditutup.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 11,
-              color: AppColors.textSecondary,
+              child: _isSubmitting
+                  ? const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Memvalidasi & Menyimpan Wajah...',
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    )
+                  : const Text(
+                      'Simpan & Daftarkan Wajah',
+                      style: TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
             ),
           ),
         ],

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
+import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/custom_textfield.dart';
 import '../../widgets/label_required.dart';
 import '../../widgets/primary_button.dart';
-import '../../widgets/app_snackbar.dart';
 import 'otp_verification_screen.dart';
 
 class ForgotPasswordPage extends StatefulWidget {
@@ -24,7 +26,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     super.dispose();
   }
 
-  void _handleKirim() {
+  Future<void> _handleKirim() async {
     final email = _emailController.text.trim();
 
     if (email.isEmpty) {
@@ -32,33 +34,42 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       return;
     }
 
-    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+    final emailRegex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
     if (!emailRegex.hasMatch(email)) {
       AppSnackBar.show(context, 'Format email tidak valid', isError: true);
       return;
     }
 
-    if (!email.endsWith('@student.mts.id')) {
-      AppSnackBar.show(
-        context,
-        'Email tidak terdaftar di sistem M-Class',
-        isError: true,
-      );
-      return;
-    }
-
     setState(() => _isLoading = true);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    try {
+      final result = await AuthService.instance.requestPasswordResetOtp(
+        email: email,
+      );
       if (!mounted) return;
       setState(() => _isLoading = false);
-      AppSnackBar.show(context, 'Kode OTP telah dikirim ke $email');
+      AppSnackBar.show(context, result.message);
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => OtpVerificationPage(email: email),
+          builder: (_) => OtpVerificationPage(
+            email: email,
+            devOtp: result.devOtp,
+          ),
         ),
       );
-    });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Gagal mengirim permintaan OTP: $error',
+        isError: true,
+      );
+    }
   }
 
   @override
@@ -111,7 +122,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                     const SizedBox(height: 8),
                     CustomTextField(
                       controller: _emailController,
-                      hint: 'akukeren@student.mts.id',
+                      hint: 'dimas@student.mts.id',
                       icon: Icons.email_outlined,
                       keyboardType: TextInputType.emailAddress,
                     ),

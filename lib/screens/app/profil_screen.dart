@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../models/student_profile.dart';
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_header.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/logout_dialog.dart';
 import '../../widgets/profile_avatar.dart';
+import '../auth/face_registration_screen.dart';
 import '../auth/login_screen.dart';
 
 class ProfilScreen extends StatefulWidget {
@@ -21,7 +23,6 @@ class ProfilScreen extends StatefulWidget {
 }
 
 class _ProfilScreenState extends State<ProfilScreen> {
-  // Controllers
   final _nomorAbsenController = TextEditingController(
     text: StudentProfile.instance.attendanceNumber,
   );
@@ -35,11 +36,28 @@ class _ProfilScreenState extends State<ProfilScreen> {
     text: StudentProfile.instance.address,
   );
 
-  String _selectedKelas = StudentProfile.instance.grade;
+  String _selectedKelas = _normalizeGrade(StudentProfile.instance.grade);
   static const _kelasOptions = ['7', '8', '9'];
+  bool _isSaving = false;
+  HomeroomTeacherInfo? _homeroomTeacher;
+  FaceEnrollmentStatus? _faceStatus;
+
+  static String _normalizeGrade(String grade) {
+    if (_kelasOptions.contains(grade)) return grade;
+    final match = RegExp(r'[789]').firstMatch(grade);
+    return match?.group(0) ?? '7';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    StudentProfile.instance.addListener(_syncControllersFromModel);
+    _loadProfileFromBackend();
+  }
 
   @override
   void dispose() {
+    StudentProfile.instance.removeListener(_syncControllersFromModel);
     _nomorAbsenController.dispose();
     _waController.dispose();
     _kontakWaliController.dispose();
@@ -47,38 +65,196 @@ class _ProfilScreenState extends State<ProfilScreen> {
     super.dispose();
   }
 
+  void _syncControllersFromModel() {
+    if (!mounted) return;
+    final profile = StudentProfile.instance;
+    setState(() {
+      _selectedKelas = _normalizeGrade(profile.grade);
+      _nomorAbsenController.text = profile.attendanceNumber;
+      _waController.text = profile.phoneNumber;
+      _kontakWaliController.text = profile.guardianPhone;
+      _alamatController.text = profile.address;
+    });
+  }
+
+  Future<void> _loadProfileFromBackend() async {
+    if (!AuthService.instance.isAuthenticated) return;
+    await AuthService.instance
+        .fetchStudentProfile()
+        .catchError((_) => <String, dynamic>{});
+    final homeroom = await AuthService.instance.fetchHomeroomTeacher();
+    final faceStatus = await AuthService.instance.fetchFaceStatus().catchError(
+      (_) => const FaceEnrollmentStatus(enrolled: false, samples: 0),
+    );
+    if (!mounted) return;
+    setState(() {
+      _homeroomTeacher = homeroom;
+      _faceStatus = faceStatus;
+    });
+  }
+
+  Future<void> _openFaceEnrollment() async {
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const FaceRegistrationScreen(
+          title: 'Biometrik Wajah (M-FACE)',
+        ),
+      ),
+    );
+    if (!mounted || completed != true) return;
+    final updatedStatus = await AuthService.instance
+        .fetchFaceStatus()
+        .catchError(
+          (_) => const FaceEnrollmentStatus(enrolled: true, samples: 3),
+        );
+    if (!mounted) return;
+    setState(() {
+      _faceStatus = updatedStatus;
+    });
+  }
+
   bool _isNumeric(TextEditingController controller) =>
       RegExp(r'^\d+$').hasMatch(controller.text);
 
   Future<void> _handleSave() async {
     setState(() {});
-    if (!_isNumeric(_nomorAbsenController) ||
-        !_isNumeric(_waController) ||
-        !_isNumeric(_kontakWaliController)) {
+    if (!_isNumeric(_waController)) {
       AppSnackBar.show(
         context,
-        'Periksa kembali nomor absen dan nomor telepon.',
+        'Periksa kembali nomor WhatsApp siswa (harus angka).',
         isError: true,
       );
       return;
     }
 
+    setState(() => _isSaving = true);
     try {
+      if (AuthService.instance.isAuthenticated) {
+        await AuthService.instance.updateStudentContact(
+          phone: _waController.text.trim(),
+          address: _alamatController.text.trim(),
+        );
+      }
+
       await StudentProfile.instance.saveDetails(
         grade: _selectedKelas,
         attendanceNumber: _nomorAbsenController.text,
-        phoneNumber: _waController.text,
+        phoneNumber: _waController.text.trim(),
         guardianPhone: _kontakWaliController.text,
-        address: _alamatController.text,
+        address: _alamatController.text.trim(),
       );
+
       if (mounted) {
-        AppSnackBar.show(context, 'Perubahan data berhasil disimpan');
+        setState(() => _isSaving = false);
+        AppSnackBar.show(context, 'Kontak & alamat berhasil diperbarui');
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        AppSnackBar.show(context, error.message, isError: true);
       }
     } on Exception catch (error) {
       if (mounted) {
+        setState(() => _isSaving = false);
         AppSnackBar.show(
           context,
           'Data profil gagal disimpan: $error',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _showAvatarOptions() async {
+    final hasAvatar =
+        StudentProfile.instance.photoBytes != null ||
+        (StudentProfile.instance.avatarUrl?.isNotEmpty ?? false);
+
+    if (!hasAvatar) {
+      await _changeProfilePhoto();
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.inputBorder,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_library_outlined,
+                  color: AppColors.primary,
+                ),
+                title: const Text(
+                  'Pilih Foto Baru dari Galeri',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _changeProfilePhoto();
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: AppColors.error,
+                ),
+                title: const Text(
+                  'Hapus Foto Profil',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: AppColors.error,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _deleteProfilePhoto();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _deleteProfilePhoto() async {
+    try {
+      if (AuthService.instance.isAuthenticated) {
+        await AuthService.instance.deleteAvatar();
+      }
+      await StudentProfile.instance.clearPhoto();
+      if (mounted) {
+        AppSnackBar.show(context, 'Foto profil berhasil dihapus');
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        AppSnackBar.show(context, error.message, isError: true);
+      }
+    } catch (error) {
+      if (mounted) {
+        AppSnackBar.show(
+          context,
+          'Gagal menghapus foto profil: $error',
           isError: true,
         );
       }
@@ -95,9 +271,18 @@ class _ProfilScreenState extends State<ProfilScreen> {
       );
       if (image == null) return;
 
-      await StudentProfile.instance.savePhoto(await image.readAsBytes());
+      final bytes = await image.readAsBytes();
+      String? remoteUrl;
+      if (AuthService.instance.isAuthenticated) {
+        remoteUrl = await AuthService.instance.uploadAvatar(bytes);
+      }
+      await StudentProfile.instance.savePhoto(bytes, avatarUrl: remoteUrl);
       if (mounted) {
         AppSnackBar.show(context, 'Foto profil berhasil diperbarui');
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        AppSnackBar.show(context, error.message, isError: true);
       }
     } on PlatformException catch (error) {
       if (mounted) {
@@ -118,13 +303,269 @@ class _ProfilScreenState extends State<ProfilScreen> {
     }
   }
 
+  Future<void> _showChangePasswordDialog() async {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    bool isSubmitting = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom,
+              ),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppColors.inputBorder,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Ganti Kata Sandi',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: currentCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: 'Kata Sandi Saat Ini',
+                        filled: true,
+                        fillColor: AppColors.inputFill,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: newCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: 'Kata Sandi Baru (Min. 8 karakter)',
+                        filled: true,
+                        fillColor: AppColors.inputFill,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: confirmCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: 'Konfirmasi Kata Sandi Baru',
+                        filled: true,
+                        fillColor: AppColors.inputFill,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: isSubmitting
+                            ? null
+                            : () async {
+                                setModalState(() => isSubmitting = true);
+                                try {
+                                  final msg = await AuthService.instance
+                                      .changePassword(
+                                        currentPassword: currentCtrl.text,
+                                        newPassword: newCtrl.text,
+                                        newPasswordConfirmation:
+                                            confirmCtrl.text,
+                                      );
+                                  if (!sheetContext.mounted) return;
+                                  Navigator.pop(sheetContext);
+                                  if (mounted) {
+                                    AppSnackBar.show(this.context, msg);
+                                  }
+                                } on ApiException catch (e) {
+                                  setModalState(() => isSubmitting = false);
+                                  if (mounted) {
+                                    AppSnackBar.show(
+                                      this.context,
+                                      e.message,
+                                      isError: true,
+                                    );
+                                  }
+                                }
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(
+                          isSubmitting ? 'Menyimpan...' : 'Perbarui Kata Sandi',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showActiveSessionsSheet() async {
+    final sessions = await AuthService.instance.listSessions();
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.inputBorder,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Sesi Perangkat Aktif',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (sessions.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'Tidak ada data sesi aktif dari server.',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                )
+              else
+                ...sessions.map(
+                  (s) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.phone_android_rounded,
+                      color: AppColors.primary,
+                    ),
+                    title: Text(
+                      s.device,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      s.isCurrent ? 'Sesi perangkat ini' : (s.ip ?? s.platform),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: s.isCurrent
+                        ? Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primarySoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text(
+                              'Aktif',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          )
+                        : IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: AppColors.error,
+                            ),
+                            onPressed: () async {
+                              await AuthService.instance.revokeSession(s.id);
+                              if (sheetContext.mounted) {
+                                Navigator.pop(sheetContext);
+                              }
+                              if (mounted) {
+                                AppSnackBar.show(
+                                  context,
+                                  'Sesi perangkat berhasil dicabut.',
+                                );
+                              }
+                            },
+                          ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlurBackground(
       child: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+        child: RefreshIndicator(
+          onRefresh: _loadProfileFromBackend,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -139,7 +580,15 @@ class _ProfilScreenState extends State<ProfilScreen> {
               const SizedBox(height: 16),
               _buildStudentCard(),
               const SizedBox(height: 16),
+              _buildFaceBiometricCard(),
+              if (_homeroomTeacher != null) ...[
+                const SizedBox(height: 16),
+                _buildHomeroomCard(_homeroomTeacher!),
+              ],
+              const SizedBox(height: 16),
               _buildDataSection(),
+              const SizedBox(height: 16),
+              _buildAccountSecurityRow(),
               const SizedBox(height: 18),
               _buildSaveButton(),
               const SizedBox(height: 12),
@@ -147,14 +596,15 @@ class _ProfilScreenState extends State<ProfilScreen> {
             ],
           ),
         ),
+        ),
       ),
     );
   }
 
   Widget _buildTitleBar() {
-    return Row(
+    return const Row(
       children: [
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -190,7 +640,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
         children: [
           Stack(
             children: [
-              ProfileAvatar(
+              const ProfileAvatar(
                 size: 64,
                 borderColor: AppColors.primarySoft,
                 borderWidth: 2,
@@ -202,7 +652,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
                   color: AppColors.primary,
                   shape: const CircleBorder(),
                   child: InkWell(
-                    onTap: _changeProfilePhoto,
+                    onTap: _showAvatarOptions,
                     customBorder: const CircleBorder(),
                     child: const Padding(
                       padding: EdgeInsets.all(5),
@@ -262,7 +712,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
                 const SizedBox(height: 6),
                 Text(
                   StudentProfile.instance.name,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: AppColors.textPrimary,
@@ -271,7 +721,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
                 const SizedBox(height: 2),
                 Text(
                   'NISN: ${StudentProfile.instance.nisn}',
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
@@ -281,6 +731,216 @@ class _ProfilScreenState extends State<ProfilScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Kartu Status Biometrik Wajah (`GET /api/face/status` & `POST /api/face/enroll` — M-FACE).
+  Widget _buildFaceBiometricCard() {
+    final status = _faceStatus ?? AuthService.instance.faceStatus;
+    final isEnrolled = status?.enrolled ?? AuthService.instance.isFaceEnrolled;
+    final samplesCount = status?.samples ?? 0;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isEnrolled
+              ? AppColors.primary.withValues(alpha: 0.25)
+              : const Color(0xFFFFB74D),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isEnrolled
+                  ? AppColors.primarySoft
+                  : const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              isEnrolled
+                  ? Icons.face_retouching_natural_rounded
+                  : Icons.face_retouching_off_rounded,
+              color: isEnrolled ? AppColors.primary : const Color(0xFFE65100),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isEnrolled
+                      ? 'Biometrik Wajah Terdaftar'
+                      : 'Biometrik Wajah Belum Terdaftar',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: isEnrolled
+                        ? AppColors.textPrimary
+                        : const Color(0xFFE65100),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isEnrolled
+                      ? '$samplesCount sampel wajah aktif • Persetujuan biometrik tercatat'
+                      : 'Wajib mendaftarkan 3–5 sampel wajah untuk presensi',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            onPressed: _openFaceEnrollment,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              elevation: 0,
+            ),
+            child: Text(
+              isEnrolled ? 'Perbarui' : 'Daftar',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeroomCard(HomeroomTeacherInfo teacher) {
+    final contactText = (teacher.phone != null && teacher.phone!.trim().isNotEmpty)
+        ? teacher.phone!.trim()
+        : teacher.email;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.supervisor_account_rounded,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  teacher.className != null && teacher.className!.isNotEmpty
+                      ? 'Wali Kelas ${teacher.className}'
+                      : 'Wali Kelas',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+                Text(
+                  teacher.name,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  contactText,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (contactText.isNotEmpty)
+            IconButton(
+              tooltip: 'Salin kontak wali kelas',
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: contactText));
+                if (mounted) {
+                  AppSnackBar.show(
+                    context,
+                    'Kontak wali kelas disalin: $contactText',
+                  );
+                }
+              },
+              icon: const Icon(
+                Icons.copy_rounded,
+                size: 18,
+                color: AppColors.primary,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountSecurityRow() {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: _showChangePasswordDialog,
+            icon: const Icon(Icons.lock_reset_rounded, size: 18),
+            label: const Text('Ganti Sandi'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.3)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: _showActiveSessionsSheet,
+            icon: const Icon(Icons.devices_rounded, size: 18),
+            label: const Text('Sesi Login'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.3)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -329,14 +989,13 @@ class _ProfilScreenState extends State<ProfilScreen> {
           ),
           const SizedBox(height: 18),
 
-          // NISN readonly
           _readonlyField(
             label: 'NISN (Nomor Induk Siswa Nasional)',
-            value: '0064892104',
+            value: StudentProfile.instance.nisn,
           ),
           const SizedBox(height: 8),
           const Text(
-            'Terkunci otomatis. Perubahan melalui Operator TU Sekolah.',
+            'Data akademik dikunci oleh sekolah. Hubungi Operator TU jika terdapat kesalahan.',
             style: TextStyle(
               fontSize: 11,
               color: AppColors.textSecondary,
@@ -345,29 +1004,50 @@ class _ProfilScreenState extends State<ProfilScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Kelas dropdown + Nomor absen
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _dropdownField(
+                child: _readonlyField(
                   label: 'Kelas',
-                  value: _selectedKelas,
-                  items: _kelasOptions,
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() => _selectedKelas = value);
-                    }
-                  },
+                  value: StudentProfile.instance.className.isNotEmpty
+                      ? StudentProfile.instance.className
+                      : 'Kelas $_selectedKelas',
+                  icon: Icons.school_outlined,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _inputField(
+                child: _readonlyField(
                   label: 'Nomor Absen',
-                  controller: _nomorAbsenController,
-                  keyboardType: TextInputType.number,
-                  numericOnly: true,
+                  value: StudentProfile.instance.attendanceNumber.isNotEmpty
+                      ? StudentProfile.instance.attendanceNumber
+                      : '-',
+                  icon: Icons.format_list_numbered_rounded,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _readonlyField(
+                  label: 'Jenis Kelamin',
+                  value: StudentProfile.instance.genderLabel,
+                  icon: Icons.person_outline_rounded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _readonlyField(
+                  label: 'Kontak Wali Murid',
+                  value: StudentProfile.instance.guardianPhone.isNotEmpty
+                      ? StudentProfile.instance.guardianPhone
+                      : '-',
+                  icon: Icons.family_restroom_outlined,
                 ),
               ),
             ],
@@ -377,15 +1057,6 @@ class _ProfilScreenState extends State<ProfilScreen> {
           _inputField(
             label: 'Nomor WhatsApp Siswa',
             controller: _waController,
-            icon: Icons.phone_outlined,
-            keyboardType: TextInputType.phone,
-            numericOnly: true,
-          ),
-          const SizedBox(height: 16),
-
-          _inputField(
-            label: 'Nomor Telepon Orang Tua / Wali',
-            controller: _kontakWaliController,
             icon: Icons.phone_outlined,
             keyboardType: TextInputType.phone,
             numericOnly: true,
@@ -475,87 +1146,11 @@ class _ProfilScreenState extends State<ProfilScreen> {
     );
   }
 
-  Widget _dropdownField({
+  Widget _readonlyField({
     required String label,
     required String value,
-    required List<String> items,
-    required ValueChanged<String?> onChanged,
+    IconData icon = Icons.badge_outlined,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Colors.white, AppColors.inputFill],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primary.withValues(alpha: 0.06),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: value,
-              isExpanded: true,
-              borderRadius: BorderRadius.circular(16),
-              dropdownColor: Colors.white,
-              menuMaxHeight: 240,
-              elevation: 8,
-              icon: const Icon(
-                Icons.expand_more_rounded,
-                color: AppColors.primary,
-                size: 22,
-              ),
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
-              items: items.map((e) {
-                return DropdownMenuItem(
-                  value: e,
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.school_outlined,
-                        size: 17,
-                        color: e == value
-                            ? AppColors.primary
-                            : AppColors.textSecondary,
-                      ),
-                      const SizedBox(width: 10),
-                      Text('Kelas $e'),
-                    ],
-                  ),
-                );
-              }).toList(),
-              onChanged: onChanged,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _readonlyField({required String label, required String value}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -576,11 +1171,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
           ),
           child: Row(
             children: [
-              const Icon(
-                Icons.badge_outlined,
-                size: 16,
-                color: AppColors.primary,
-              ),
+              Icon(icon, size: 16, color: AppColors.primary),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -592,7 +1183,11 @@ class _ProfilScreenState extends State<ProfilScreen> {
                   ),
                 ),
               ),
-              const Icon(Icons.verified, size: 16, color: AppColors.primary),
+              const Icon(
+                Icons.lock_outline_rounded,
+                size: 16,
+                color: AppColors.textSecondary,
+              ),
             ],
           ),
         ),
@@ -602,7 +1197,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
 
   Widget _buildSaveButton() {
     return GestureDetector(
-      onTap: _handleSave,
+      onTap: _isSaving ? null : _handleSave,
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
@@ -621,14 +1216,14 @@ class _ProfilScreenState extends State<ProfilScreen> {
             ),
           ],
         ),
-        child: const Row(
+        child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.save_outlined, color: Colors.white, size: 18),
-            SizedBox(width: 8),
+            const Icon(Icons.save_outlined, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
             Text(
-              'Simpan Perubahan Data',
-              style: TextStyle(
+              _isSaving ? 'Menyimpan...' : 'Simpan Perubahan Data',
+              style: const TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
                 color: Colors.white,
@@ -646,6 +1241,8 @@ class _ProfilScreenState extends State<ProfilScreen> {
         final confirmed = await showLogoutDialog(context);
         if (!context.mounted) return;
         if (confirmed) {
+          await AuthService.instance.logout();
+          if (!context.mounted) return;
           AppSnackBar.show(context, 'Berhasil keluar dari akun');
           Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(builder: (_) => const LoginPage()),

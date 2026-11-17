@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/auth_service.dart';
 import '../utils/colors.dart';
 import '../widgets/blur_background.dart';
-import 'onboarding_screen.dart'; // Import halaman baru
+import 'main_shell.dart';
+import 'onboarding_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -21,10 +23,13 @@ class _SplashScreenState extends State<SplashScreen>
   late Animation<double> _textFade;
   late Animation<double> _loadingProgress;
   Timer? _navigationTimer;
+  Future<bool>? _sessionRestoreFuture;
 
   @override
   void initState() {
     super.initState();
+
+    _sessionRestoreFuture = AuthService.instance.restoreSession();
 
     _controller = AnimationController(
       vsync: this,
@@ -55,12 +60,16 @@ class _SplashScreenState extends State<SplashScreen>
     );
     _loadingController.forward();
 
-    _navigationTimer = Timer(const Duration(milliseconds: 4500), () {
+    _navigationTimer = Timer(const Duration(milliseconds: 4500), () async {
+      final hasActiveSession =
+          await (_sessionRestoreFuture ?? Future.value(false));
       if (!mounted) return;
+      final nextScreen =
+          hasActiveSession ? const MainShell() : const OnboardingScreen();
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 600),
-          pageBuilder: (_, _, _) => const OnboardingScreen(),
+          pageBuilder: (_, _, _) => nextScreen,
           transitionsBuilder: (_, animation, _, child) {
             return FadeTransition(opacity: animation, child: child);
           },

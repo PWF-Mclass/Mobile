@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/auth_brand_header.dart';
-import 'register_screen.dart';
-import 'forgot_password_screen.dart';
 import '../main_shell.dart';
 import '../onboarding_screen.dart';
+import 'forgot_password_screen.dart';
+import 'register_screen.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -33,7 +35,6 @@ class _LoginPageState extends State<LoginPage>
   void initState() {
     super.initState();
 
-    // ==== ANIMASI SLIDE UP ====
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
@@ -58,33 +59,252 @@ class _LoginPageState extends State<LoginPage>
     super.dispose();
   }
 
-  void _handleLogin() {
-    // Cek validasi form (jika kosong, error state akan muncul)
+  Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) {
       return;
     }
 
-    FocusScope.of(context).unfocus(); // Tutup keyboard
+    FocusScope.of(context).unfocus();
 
     setState(() => _isLoading = true);
-    Future.delayed(const Duration(milliseconds: 1200), () {
+    try {
+      await AuthService.instance.login(
+        identifier: _nisnController.text.trim(),
+        password: _passwordController.text,
+      );
       if (!mounted) return;
       setState(() => _isLoading = false);
 
-      // Navigate ke Dashboard (MainShell)
+      AppSnackBar.show(context, 'Login berhasil. Selamat datang di M-Class!');
       Navigator.of(
         context,
       ).pushReplacement(MaterialPageRoute(builder: (_) => const MainShell()));
-    });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Gagal masuk: $error',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    final idTokenController = TextEditingController();
+    final idToken = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: const Text(
+            'Masuk dengan Google',
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Masukkan Google ID Token Anda untuk autentikasi ke endpoint /api/auth/mobile/oauth/google:',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: idTokenController,
+                decoration: InputDecoration(
+                  hintText: 'Tempel Google id_token...',
+                  filled: true,
+                  fillColor: const Color(0xFFF5F7F6),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, idTokenController.text.trim()),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('Lanjutkan'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (idToken == null || idToken.isEmpty || !mounted) return;
+    await _submitGoogleOAuth(idToken: idToken);
+  }
+
+  Future<void> _submitGoogleOAuth({
+    required String idToken,
+    String? nisn,
+  }) async {
+    setState(() => _isLoading = true);
+    try {
+      await AuthService.instance.loginWithGoogle(
+        idToken: idToken,
+        nisn: nisn,
+      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, 'Login Google berhasil.');
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const MainShell()));
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      if (error.requiresNisn) {
+        final claimedNisn = await _showClaimNisnDialog(
+          message: error.message,
+          googleEmail: error.details['email']?.toString(),
+        );
+        if (claimedNisn != null && claimedNisn.isNotEmpty && mounted) {
+          await _submitGoogleOAuth(idToken: idToken, nisn: claimedNisn);
+        }
+        return;
+      }
+
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(context, 'Login Google gagal: $error', isError: true);
+    }
+  }
+
+  Future<String?> _showClaimNisnDialog({
+    required String message,
+    String? googleEmail,
+  }) async {
+    final nisnInputController = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: const Text(
+            'Tautkan NISN Siswa',
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                message,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              if (googleEmail != null && googleEmail.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Akun Google: $googleEmail',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              TextField(
+                controller: nisnInputController,
+                keyboardType: TextInputType.number,
+                maxLength: 10,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  hintText: 'Masukkan 10 Digit NISN',
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFFF5F7F6),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final val = nisnInputController.text.trim();
+                if (val.length != 10) {
+                  AppSnackBar.show(
+                    context,
+                    'NISN harus 10 digit',
+                    isError: true,
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, val);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('Tautkan & Masuk'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    const Color bgColor = Color(0xFFC8E6C9); // Hijau M-Class
+    const Color bgColor = Color(0xFFC8E6C9);
 
     return Scaffold(
       backgroundColor: bgColor,
-      // Tombol Back di kiri atas
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -95,7 +315,6 @@ class _LoginPageState extends State<LoginPage>
             size: 20,
           ),
           onPressed: () {
-            // Kembali ke Onboarding (kalau mau lihat lagi)
             Navigator.pushReplacement(
               context,
               MaterialPageRoute(builder: (_) => const OnboardingScreen()),
@@ -105,7 +324,6 @@ class _LoginPageState extends State<LoginPage>
       ),
       body: Stack(
         children: [
-          // ==== LAYER 1: HEADER & TEKS SAMBUTAN ====
           Positioned(
             top: 0,
             left: 0,
@@ -122,7 +340,6 @@ class _LoginPageState extends State<LoginPage>
             ),
           ),
 
-          // ==== LAYER 2: PANEL PUTIH (ANIMASI SLIDE UP) ====
           Align(
             alignment: Alignment.bottomCenter,
             child: SlideTransition(
@@ -143,7 +360,7 @@ class _LoginPageState extends State<LoginPage>
                     topLeft: Radius.circular(40),
                     topRight: Radius.circular(40),
                   ),
-                  boxShadow: [
+                  boxShadow: const [
                     BoxShadow(
                       color: Colors.black12,
                       blurRadius: 20,
@@ -167,7 +384,6 @@ class _LoginPageState extends State<LoginPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // ==== INPUT NISN / EMAIL ====
                           _buildLabel('Email / NISN'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -184,7 +400,6 @@ class _LoginPageState extends State<LoginPage>
                           ),
                           const SizedBox(height: 16),
 
-                          // ==== INPUT PASSWORD ====
                           _buildLabel('Password'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -212,7 +427,6 @@ class _LoginPageState extends State<LoginPage>
                             },
                           ),
 
-                          // ==== LUPA PASSWORD ====
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
@@ -236,7 +450,6 @@ class _LoginPageState extends State<LoginPage>
                           ),
                           const SizedBox(height: 10),
 
-                          // ==== TOMBOL LOGIN ====
                           SizedBox(
                             height: 52,
                             child: ElevatedButton(
@@ -273,7 +486,6 @@ class _LoginPageState extends State<LoginPage>
                           ),
                           const SizedBox(height: 24),
 
-                          // ==== DIVIDER "ATAU" ====
                           Row(
                             children: [
                               const Expanded(
@@ -305,16 +517,10 @@ class _LoginPageState extends State<LoginPage>
                           ),
                           const SizedBox(height: 24),
 
-                          // ==== TOMBOL GOOGLE ====
                           SizedBox(
                             height: 52,
                             child: OutlinedButton(
-                              onPressed: () {
-                                AppSnackBar.show(
-                                  context,
-                                  'Login dengan Google (belum tersedia)',
-                                );
-                              },
+                              onPressed: _isLoading ? null : _handleGoogleLogin,
                               style: OutlinedButton.styleFrom(
                                 backgroundColor: Colors.white,
                                 foregroundColor: AppColors.textPrimary,
@@ -329,7 +535,6 @@ class _LoginPageState extends State<LoginPage>
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  // Icon Google SVG
                                   SvgPicture.string(
                                     _googleLogoSvg,
                                     width: 22,
@@ -351,7 +556,6 @@ class _LoginPageState extends State<LoginPage>
                           ),
                           const SizedBox(height: 24),
 
-                          // ==== LINK REGISTER ====
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -396,7 +600,6 @@ class _LoginPageState extends State<LoginPage>
     );
   }
 
-  // ==== WIDGET LABEL DENGAN BINTANG MERAH ====
   Widget _buildLabel(String text) {
     return RichText(
       text: TextSpan(
@@ -417,7 +620,6 @@ class _LoginPageState extends State<LoginPage>
     );
   }
 
-  // ==== WIDGET TEXTFIELD DENGAN ERROR STATE ====
   Widget _buildTextField({
     required TextEditingController controller,
     required String hint,
@@ -452,8 +654,6 @@ class _LoginPageState extends State<LoginPage>
         ),
         prefixIcon: Icon(icon, color: AppColors.textSecondary, size: 20),
         suffixIcon: suffixIcon,
-
-        // Border Normal
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
@@ -462,22 +662,18 @@ class _LoginPageState extends State<LoginPage>
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
         ),
-        // Border saat diklik
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
-        // Border saat error (Merah)
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: Colors.red, width: 1.2),
         ),
-        // Border saat error tapi lagi diklik
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: Colors.red, width: 1.5),
         ),
-        // Styling Teks Error di bawah kotak
         errorStyle: const TextStyle(
           fontFamily: 'PlusJakartaSans',
           fontSize: 12,
@@ -488,7 +684,6 @@ class _LoginPageState extends State<LoginPage>
     );
   }
 
-  // SVG Google Logo
   static const String _googleLogoSvg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
   <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/>
