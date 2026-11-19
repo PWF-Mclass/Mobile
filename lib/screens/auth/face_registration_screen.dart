@@ -225,7 +225,17 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
       return;
     }
 
-    if (AuthService.instance.isAuthenticated && _photos.length >= _minSamples) {
+    if (!AuthService.instance.isAuthenticated) {
+      AppSnackBar.show(
+        context,
+        'Sesi login belum aktif. Silakan masuk terlebih dahulu sebelum mendaftarkan wajah.',
+        isError: true,
+      );
+      Navigator.pop(context, false);
+      return;
+    }
+
+    if (_photos.length >= _minSamples) {
       setState(() {
         _isSubmitting = true;
         _rejectedReasonsByIndex.clear();
@@ -270,7 +280,11 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
         return;
       }
     }
-    Navigator.pop(context, true);
+    AppSnackBar.show(
+      context,
+      'Silakan lengkapi minimal $_minSamples sampel foto wajah terlebih dahulu.',
+      isError: true,
+    );
   }
 
   @override

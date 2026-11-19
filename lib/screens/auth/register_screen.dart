@@ -141,9 +141,19 @@ class _RegisterPageState extends State<RegisterPage>
       );
 
       // 2. Login otomatis agar token tersedia untuk langkah pendaftaran wajah (POST /api/face/enroll)
-      await AuthService.instance
-          .login(identifier: nisn, password: password)
-          .catchError((_) => <String, dynamic>{});
+      try {
+        await AuthService.instance.login(identifier: nisn, password: password);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        AppSnackBar.show(
+          context,
+          'Registrasi berhasil, silakan masuk untuk melanjutkan pendaftaran wajah.',
+        );
+        await Future.delayed(const Duration(milliseconds: 700));
+        if (mounted) Navigator.pop(context);
+        return;
+      }
 
       if (!mounted) return;
       setState(() => _isLoading = false);

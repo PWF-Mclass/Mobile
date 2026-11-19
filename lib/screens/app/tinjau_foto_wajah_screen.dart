@@ -8,25 +8,6 @@ import '../../widgets/attendance_reminder_dialog.dart';
 import '../../widgets/blur_background.dart';
 import '../main_shell.dart';
 
-enum _CheckInMode {
-  onTime('Hadir Tepat Waktu (Simulasi 06:45)', '06:45', true, false),
-  lateMode('Terlambat + Alasan (Simulasi 07:28)', '07:28', true, false),
-  outsideRadius('Simulasi Di Luar Radius (72m)', '06:45', false, true),
-  realTime('Waktu & GPS Perangkat Asli', null, false, false);
-
-  const _CheckInMode(
-    this.label,
-    this.mockTimeWib,
-    this.simulateAtSchool,
-    this.simulateOutsideRadius,
-  );
-
-  final String label;
-  final String? mockTimeWib;
-  final bool simulateAtSchool;
-  final bool simulateOutsideRadius;
-}
-
 class TinjauFotoWajahScreen extends StatefulWidget {
   final Uint8List imageBytes;
 
@@ -38,17 +19,13 @@ class TinjauFotoWajahScreen extends StatefulWidget {
 
 class _TinjauFotoWajahScreenState extends State<TinjauFotoWajahScreen> {
   bool _isVerifying = false;
-  _CheckInMode _selectedMode = _CheckInMode.onTime;
 
   Future<void> _kirimAbsensi() async {
     if (_isVerifying) return;
     setState(() => _isVerifying = true);
 
     try {
-      final gps = await AuthService.instance.resolveCurrentGpsPosition(
-        simulateAtSchool: _selectedMode.simulateAtSchool,
-        simulateOutsideRadius: _selectedMode.simulateOutsideRadius,
-      );
+      final gps = await AuthService.instance.resolveCurrentGpsPosition();
 
       final result = await AuthService.instance.checkInAttendance(
         photoBytes: widget.imageBytes,
@@ -56,7 +33,6 @@ class _TinjauFotoWajahScreenState extends State<TinjauFotoWajahScreen> {
         longitude: gps.longitude,
         accuracyMeters: gps.accuracyMeters,
         isMocked: gps.isMocked,
-        mockTimeWib: _selectedMode.mockTimeWib,
       );
 
       if (!mounted) return;
@@ -126,7 +102,7 @@ class _TinjauFotoWajahScreenState extends State<TinjauFotoWajahScreen> {
   void _showSuccessDialog(AttendanceCheckInResult result) {
     final similarityPct = result.similarity != null
         ? '${(result.similarity! * 100).toStringAsFixed(1)}%'
-        : '98.5%';
+        : '-';
     final distanceInfo = result.distanceMeters != null
         ? '${result.distanceMeters!.toStringAsFixed(1)}m / batas ${result.radiusMeters?.toStringAsFixed(0) ?? 15}m'
         : 'Dalam radius sekolah';
@@ -350,59 +326,7 @@ class _TinjauFotoWajahScreenState extends State<TinjauFotoWajahScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-
-                // Pilihan Mode Pengujian Presensi (Memudahkan demo Tepat Waktu / Terlambat / Di Luar Radius)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.inputBorder),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Mode Pengiriman Presensi (GPS & Waktu):',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      DropdownButtonHideUnderline(
-                        child: DropdownButton<_CheckInMode>(
-                          value: _selectedMode,
-                          isExpanded: true,
-                          isDense: true,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                          items: _CheckInMode.values.map((mode) {
-                            return DropdownMenuItem(
-                              value: mode,
-                              child: Text(mode.label),
-                            );
-                          }).toList(),
-                          onChanged: _isVerifying
-                              ? null
-                              : (val) {
-                                  if (val != null) {
-                                    setState(() => _selectedMode = val);
-                                  }
-                                },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
 
                 SizedBox(
                   height: 52,

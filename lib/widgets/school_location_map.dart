@@ -75,7 +75,9 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
 
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
+        _setLocationError(
+          'GPS belum menyala. Aktifkan GPS untuk mendeteksi lokasi.',
+        );
         return;
       }
 
@@ -85,7 +87,9 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
+        _setLocationError(
+          'Izin akses lokasi ditolak. Izinkan GPS untuk melanjutkan.',
+        );
         return;
       }
 
@@ -125,27 +129,22 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
         ),
       );
     } catch (_) {
-      _applySimulatedSchoolPosition(schoolLat, schoolLng, radiusM);
+      _setLocationError(
+        'Gagal mendapatkan lokasi GPS. Pastikan GPS perangkat menyala.',
+      );
     }
   }
 
-  void _applySimulatedSchoolPosition(
-    double schoolLat,
-    double schoolLng,
-    double radiusM,
-  ) {
+  void _setLocationError(String message) {
     if (!mounted) return;
-    final simulated = google_maps.LatLng(schoolLat, schoolLng);
     setState(() {
-      _currentLocation = simulated;
+      _currentLocation = null;
       _hasLocationPermission = false;
       _isLoadingLocation = false;
-      _locationError = null;
+      _locationError = message;
     });
-    widget.onLocationStatusChanged?.call(
-      'Titik geofence sekolah aktif • Radius ${radiusM.round()}m',
-    );
-    widget.onWithinSchoolRadiusChanged?.call(true);
+    widget.onLocationStatusChanged?.call(message);
+    widget.onWithinSchoolRadiusChanged?.call(false);
   }
 
   @override

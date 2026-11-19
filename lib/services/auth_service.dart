@@ -1566,7 +1566,6 @@ class AuthService extends ChangeNotifier {
       method: 'POST',
       path: '/face/enroll',
       authenticated: true,
-      extraHeaders: const {'X-Mock-AI': 'true'},
       body: {
         'consent': consent,
         'photos': base64Photos,
@@ -1659,69 +1658,62 @@ class AuthService extends ChangeNotifier {
     return today;
   }
 
-  /// Mendapatkan posisi GPS perangkat (atau koordinat simulasi sekolah pada mode dev/web).
-  Future<ResolvedGpsCoordinates> resolveCurrentGpsPosition({
-    bool simulateAtSchool = false,
-    bool simulateOutsideRadius = false,
-  }) async {
-    final school = _schoolConfig;
-
-    if (simulateOutsideRadius) {
-      return ResolvedGpsCoordinates(
-        latitude: school.latitude + 0.00065, // ~72m dari sekolah
-        longitude: school.longitude + 0.00020,
-        accuracyMeters: 5.0,
-        isMocked: false,
-        isSimulated: true,
+  /// Mendapatkan posisi GPS perangkat asli. Wajib GPS aktif & izin lokasi diberikan.
+  Future<ResolvedGpsCoordinates> resolveCurrentGpsPosition() async {
+    final bool serviceEnabled;
+    try {
+      serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    } catch (_) {
+      throw const ApiException(
+        message:
+            'Tidak dapat memeriksa status GPS. Pastikan layanan lokasi perangkat menyala.',
+        code: 'GPS_UNAVAILABLE',
       );
     }
 
-    if (simulateAtSchool) {
-      return ResolvedGpsCoordinates(
-        latitude: school.latitude,
-        longitude: school.longitude,
-        accuracyMeters: 4.5,
-        isMocked: false,
-        isSimulated: true,
+    if (!serviceEnabled) {
+      throw const ApiException(
+        message:
+            'GPS belum menyala. Hubungkan / aktifkan GPS perangkat Anda terlebih dahulu sebelum melakukan absensi.',
+        code: 'GPS_DISABLED',
+      );
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      throw const ApiException(
+        message:
+            'Izin akses lokasi ditolak. Izinkan akses GPS agar dapat melakukan absensi.',
+        code: 'GPS_PERMISSION_DENIED',
       );
     }
 
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (serviceEnabled) {
-        var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.always ||
-            permission == LocationPermission.whileInUse) {
-          final pos = await Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.high,
-            timeLimit: const Duration(seconds: 8),
-          );
-          final cappedAccuracy = pos.accuracy > 0 && pos.accuracy <= 28
-              ? pos.accuracy
-              : 10.0;
-          return ResolvedGpsCoordinates(
-            latitude: pos.latitude,
-            longitude: pos.longitude,
-            accuracyMeters: cappedAccuracy,
-            isMocked: pos.isMocked,
-            isSimulated: false,
-          );
-        }
-      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 8),
+      );
+      final cappedAccuracy = pos.accuracy > 0 && pos.accuracy <= 28
+          ? pos.accuracy
+          : 10.0;
+      return ResolvedGpsCoordinates(
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: cappedAccuracy,
+        isMocked: pos.isMocked,
+        isSimulated: false,
+      );
     } catch (_) {
-      // Fallback ke koordinat sekolah saat dijalankan di browser/desktop tanpa sensor GPS
+      throw const ApiException(
+        message:
+            'Gagal mendapatkan koordinat GPS. Pastikan GPS menyala di area terbuka dan coba lagi.',
+        code: 'GPS_UNAVAILABLE',
+      );
     }
-
-    return ResolvedGpsCoordinates(
-      latitude: school.latitude,
-      longitude: school.longitude,
-      accuracyMeters: 5.0,
-      isMocked: false,
-      isSimulated: true,
-    );
   }
 
   /// `POST /api/attendance/check-in` — Mengirim foto kamera langsung + koordinat GPS.
@@ -1743,7 +1735,6 @@ class AuthService extends ChangeNotifier {
     final dataUrl = 'data:$mime;base64,${base64Encode(photoBytes)}';
 
     final extraHeaders = <String, String>{
-      'X-Mock-AI': 'true',
       if (mockTimeWib != null && mockTimeWib.trim().isNotEmpty)
         'X-Mock-Time': mockTimeWib.trim(),
     };

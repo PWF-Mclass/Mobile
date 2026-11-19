@@ -154,6 +154,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
 
+    // Pastikan GPS menyala & terhubung sebelum membuka kamera absensi
+    try {
+      await AuthService.instance.resolveCurrentGpsPosition();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      AppSnackBar.show(context, error.message, isError: true);
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      AppSnackBar.show(
+        context,
+        'Pastikan GPS menyala dan terhubung sebelum melakukan absensi.',
+        isError: true,
+      );
+      return;
+    }
+
     if (!mounted) return;
     await Navigator.push(
       context,
