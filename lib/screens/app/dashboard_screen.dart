@@ -13,6 +13,7 @@ import '../../widgets/profile_avatar.dart';
 import '../../widgets/school_location_map.dart';
 import '../auth/face_registration_screen.dart';
 import 'map_picker_screen.dart';
+import 'panduan_scan_wajah_screen.dart';
 import 'scan_wajah_screen.dart';
 import 'surat_izin_screen.dart';
 
@@ -26,6 +27,8 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _reminderShown = false;
   String _locationStatus = 'Mendeteksi lokasi...';
+  String? _dashboardLoadError;
+  bool _isRefreshing = false;
 
   static const _monthNamesId = [
     '',
@@ -63,20 +66,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _refreshDashboardData() async {
     if (!AuthService.instance.isAuthenticated) return;
 
+    if (mounted) {
+      setState(() {
+        _isRefreshing = true;
+        _dashboardLoadError = null;
+      });
+    }
+
+    String? firstError;
+    void recordError(Object err) {
+      firstError ??= err is ApiException
+          ? err.message
+          : 'Gagal memuat data dashboard dari server. Periksa koneksi internet Anda.';
+    }
+
     await Future.wait([
-      AuthService.instance
-          .fetchStudentProfile()
-          .catchError((_) => <String, dynamic>{}),
-      AuthService.instance.fetchSchoolConfig().catchError(
-        (_) => SchoolConfigData.fallback,
-      ),
-      AuthService.instance.fetchFaceStatus().catchError(
-        (_) => const FaceEnrollmentStatus(enrolled: false, samples: 0),
-      ),
-      AuthService.instance.fetchTodayAttendance().catchError((_) => null),
+      AuthService.instance.fetchStudentProfile().catchError((Object e) {
+        recordError(e);
+        return <String, dynamic>{};
+      }),
+      AuthService.instance.fetchSchoolConfig().catchError((Object e) {
+        recordError(e);
+        return AuthService.instance.schoolConfig;
+      }),
+      AuthService.instance.fetchFaceStatus().catchError((Object e) {
+        recordError(e);
+        return AuthService.instance.faceStatus ??
+            const FaceEnrollmentStatus(enrolled: false, samples: 0);
+      }),
+      AuthService.instance.fetchTodayAttendance().catchError((Object e) {
+        recordError(e);
+        return AuthService.instance.todayAttendance;
+      }),
     ]);
 
     if (!mounted) return;
+    setState(() {
+      _isRefreshing = false;
+      _dashboardLoadError = firstError;
+    });
+
     final today = AuthService.instance.todayAttendance;
     if (today != null && today.needsLateReason && !_reminderShown) {
       _reminderShown = true;
@@ -88,6 +117,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         lateMinutes: today.lateMinutes ?? 1,
       );
     }
+  }
+
+  String _greetingText() {
+    final hourWib = DateTime.now().toUtc().add(const Duration(hours: 7)).hour;
+    if (hourWib >= 4 && hourWib < 11) {
+      return 'Halo, Selamat Pagi! 👋';
+    } else if (hourWib >= 11 && hourWib < 15) {
+      return 'Halo, Selamat Siang! 👋';
+    } else if (hourWib >= 15 && hourWib < 18) {
+      return 'Halo, Selamat Sore! 👋';
+    }
+    return 'Halo, Selamat Malam! 👋';
   }
 
   String _formatDateIndonesian(String? rawYmd) {
@@ -174,7 +215,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ScanWajahScreen()),
+      MaterialPageRoute(builder: (_) => const PanduanScanWajahScreen()),
     );
     if (mounted) {
       _refreshDashboardData();
@@ -196,6 +237,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(context),
+                if (_dashboardLoadError != null) ...[
+                  const SizedBox(height: 14),
+                  _buildDashboardErrorBanner(_dashboardLoadError!),
+                ],
                 const SizedBox(height: 20),
                 _buildStudentCard(),
                 const SizedBox(height: 20),
@@ -225,9 +270,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Halo, Selamat Pagi! 👋',
-                style: TextStyle(
+              Text(
+                _greetingText(),
+                style: const TextStyle(
                   fontFamily: 'PlusJakartaSans',
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -248,6 +293,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const Spacer(),
           const AppNotificationButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboardErrorBanner(String message) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            color: AppColors.error,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF991B1B),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _isRefreshing ? null : _refreshDashboardData,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.error,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              _isRefreshing ? 'Memuat...' : 'Coba Lagi',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -574,12 +667,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         bottom: 12,
                         right: 12,
                         child: ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.push(
+                          onPressed: () async {
+                            final confirmedStatus =
+                                await Navigator.push<String>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const MapPickerScreen(),
+                                  ),
+                                );
+                            if (!mounted || confirmedStatus == null) return;
+                            setState(() => _locationStatus = confirmedStatus);
+                            AppSnackBar.show(
                               context,
-                              MaterialPageRoute(
-                                builder: (_) => const MapPickerScreen(),
-                              ),
+                              'Lokasi presensi terverifikasi: $confirmedStatus',
                             );
                           },
                           icon: const Icon(

@@ -1011,9 +1011,11 @@ class AuthService extends ChangeNotifier {
   TodayAttendanceStatusData? _todayAttendance;
   List<LeaveRequestModel> _leaveRequests = const [];
   int _unreadNotificationCount = 0;
+  bool _isOfflineSession = false;
 
   String? get token => _token;
   bool get isAuthenticated => _token != null && _token!.isNotEmpty;
+  bool get isOfflineSession => _isOfflineSession;
   bool get isFaceEnrolled => _faceEnrolled;
   FaceEnrollmentStatus? get faceStatus => _faceStatus;
   SchoolConfigData get schoolConfig => _schoolConfig;
@@ -1099,14 +1101,18 @@ class AuthService extends ChangeNotifier {
         fetchSchoolConfig().catchError((_) => SchoolConfigData.fallback),
         fetchTodayAttendance().catchError((_) => null),
       ]);
+      _isOfflineSession = false;
       return true;
     } on ApiException catch (e) {
       if (e.statusCode == 401 || e.statusCode == 403) {
+        _isOfflineSession = false;
         await clearLocalSession();
         return false;
       }
+      _isOfflineSession = true;
       return true;
     } catch (_) {
+      _isOfflineSession = true;
       return true;
     }
   }
@@ -1665,16 +1671,14 @@ class AuthService extends ChangeNotifier {
       serviceEnabled = await Geolocator.isLocationServiceEnabled();
     } catch (_) {
       throw const ApiException(
-        message:
-            'Tidak dapat memeriksa status GPS. Pastikan layanan lokasi perangkat menyala.',
+        'Tidak dapat memeriksa status GPS. Pastikan layanan lokasi perangkat menyala.',
         code: 'GPS_UNAVAILABLE',
       );
     }
 
     if (!serviceEnabled) {
       throw const ApiException(
-        message:
-            'GPS belum menyala. Hubungkan / aktifkan GPS perangkat Anda terlebih dahulu sebelum melakukan absensi.',
+        'GPS belum menyala. Hubungkan / aktifkan GPS perangkat Anda terlebih dahulu sebelum melakukan absensi.',
         code: 'GPS_DISABLED',
       );
     }
@@ -1686,8 +1690,7 @@ class AuthService extends ChangeNotifier {
     if (permission == LocationPermission.denied ||
         permission == LocationPermission.deniedForever) {
       throw const ApiException(
-        message:
-            'Izin akses lokasi ditolak. Izinkan akses GPS agar dapat melakukan absensi.',
+        'Izin akses lokasi ditolak. Izinkan akses GPS agar dapat melakukan absensi.',
         code: 'GPS_PERMISSION_DENIED',
       );
     }
@@ -1709,8 +1712,7 @@ class AuthService extends ChangeNotifier {
       );
     } catch (_) {
       throw const ApiException(
-        message:
-            'Gagal mendapatkan koordinat GPS. Pastikan GPS menyala di area terbuka dan coba lagi.',
+        'Gagal mendapatkan koordinat GPS. Pastikan GPS menyala di area terbuka dan coba lagi.',
         code: 'GPS_UNAVAILABLE',
       );
     }
@@ -1782,7 +1784,27 @@ class AuthService extends ChangeNotifier {
       topMessage: json['message']?.toString(),
     );
 
-    await fetchTodayAttendance().catchError((_) => null);
+    try {
+      await fetchTodayAttendance();
+    } catch (_) {
+      final prev = _todayAttendance;
+      _todayAttendance = TodayAttendanceStatusData(
+        date: prev?.date ?? _formatDateYmd(DateTime.now().toUtc().add(const Duration(hours: 7))),
+        isSchoolDay: true,
+        enrolled: prev?.enrolled ?? _faceEnrolled,
+        holidayTitle: prev?.holidayTitle,
+        openTime: prev?.openTime ?? _schoolConfig.checkinOpen ?? '06:00',
+        lateAfterTime: prev?.lateAfterTime ?? _schoolConfig.lateAfter ?? '07:15',
+        closeTime: prev?.closeTime ?? _schoolConfig.checkinClose ?? '12:00',
+        status: result.status,
+        recordId: result.recordId,
+        checkInAtIso: result.checkInAtIso,
+        lateMinutes: result.lateMinutes,
+        lateReason: null,
+        lateNote: null,
+      );
+      notifyListeners();
+    }
     return result;
   }
 
@@ -1811,7 +1833,29 @@ class AuthService extends ChangeNotifier {
         ? json['data'] as Map<String, dynamic>
         : json;
 
-    await fetchTodayAttendance().catchError((_) => null);
+    try {
+      await fetchTodayAttendance();
+    } catch (_) {
+      final prev = _todayAttendance;
+      if (prev != null) {
+        _todayAttendance = TodayAttendanceStatusData(
+          date: prev.date,
+          isSchoolDay: prev.isSchoolDay,
+          enrolled: prev.enrolled,
+          holidayTitle: prev.holidayTitle,
+          openTime: prev.openTime,
+          lateAfterTime: prev.lateAfterTime,
+          closeTime: prev.closeTime,
+          status: prev.status,
+          recordId: prev.recordId,
+          checkInAtIso: prev.checkInAtIso,
+          lateMinutes: prev.lateMinutes,
+          lateReason: reason.trim().toLowerCase(),
+          lateNote: note?.trim(),
+        );
+        notifyListeners();
+      }
+    }
     return data;
   }
 

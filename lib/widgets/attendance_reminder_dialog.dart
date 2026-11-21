@@ -14,15 +14,25 @@ Future<bool> showAttendanceReminderDialog(
   int? lateMinutes,
   String? guardianName,
 }) async {
+  final today = AuthService.instance.todayAttendance;
+  final resolvedCheckIn =
+      checkInTimeWib ?? today?.checkInTimeWib ?? '-';
+  final resolvedLateAfter =
+      lateAfterTimeWib ??
+      today?.lateAfterTime ??
+      AuthService.instance.schoolConfig.lateAfter ??
+      '-';
+  final resolvedLateMinutes = lateMinutes ?? today?.lateMinutes ?? 0;
+
   final submitted = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     barrierColor: AppColors.primary.withValues(alpha: 0.25),
     builder: (context) => _AttendanceReminderDialog(
-      recordId: recordId,
-      checkInTimeWib: checkInTimeWib ?? '07.28',
-      lateAfterTimeWib: lateAfterTimeWib ?? '07.15',
-      lateMinutes: lateMinutes ?? 13,
+      recordId: recordId ?? today?.recordId,
+      checkInTimeWib: resolvedCheckIn,
+      lateAfterTimeWib: resolvedLateAfter,
+      lateMinutes: resolvedLateMinutes,
       guardianName: guardianName,
     ),
   );
@@ -245,27 +255,12 @@ class _AttendanceReminderDialogState extends State<_AttendanceReminderDialog> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: RichText(
-                        text: TextSpan(
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textPrimary,
-                            height: 1.5,
-                          ),
-                          children: [
-                            const TextSpan(text: 'Poin kedisiplinan '),
-                            const TextSpan(
-                              text: '-2 poin',
-                              style: TextStyle(
-                                color: AppColors.error,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            TextSpan(
-                              text:
-                                  '. Catatan keterlambatan akan diteruskan ke pihak sekolah dan wali murid ($guardianDisplay).',
-                            ),
-                          ],
+                      child: Text(
+                        'Catatan keterlambatan ini tersimpan pada rekap kehadiran sekolah untuk wali kelas dan wali murid ($guardianDisplay).',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textPrimary,
+                          height: 1.5,
                         ),
                       ),
                     ),

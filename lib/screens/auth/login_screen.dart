@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
@@ -61,6 +62,14 @@ class _LoginPageState extends State<LoginPage>
 
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) {
+      final identifierEmpty = _nisnController.text.trim().isEmpty;
+      final passwordEmpty = _passwordController.text.trim().isEmpty;
+      final msg = identifierEmpty && passwordEmpty
+          ? 'Email/NISN dan kata sandi wajib diisi.'
+          : passwordEmpty
+              ? 'Kata sandi wajib diisi.'
+              : 'Email atau NISN wajib diisi.';
+      AppSnackBar.show(context, msg, isError: true);
       return;
     }
 
@@ -94,74 +103,50 @@ class _LoginPageState extends State<LoginPage>
     }
   }
 
-  Future<void> _handleGoogleLogin() async {
-    final idTokenController = TextEditingController();
-    final idToken = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: const Text(
-            'Masuk dengan Google',
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Masukkan Google ID Token Anda untuk autentikasi ke endpoint /api/auth/mobile/oauth/google:',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: idTokenController,
-                decoration: InputDecoration(
-                  hintText: 'Tempel Google id_token...',
-                  filled: true,
-                  fillColor: const Color(0xFFF5F7F6),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, idTokenController.text.trim()),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: const Text('Lanjutkan'),
-            ),
-          ],
-        );
-      },
-    );
+  static const String _googleClientId = String.fromEnvironment(
+    'GOOGLE_CLIENT_ID',
+  );
 
-    if (idToken == null || idToken.isEmpty || !mounted) return;
-    await _submitGoogleOAuth(idToken: idToken);
+  Future<void> _handleGoogleLogin() async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
+
+    try {
+      final googleSignIn = GoogleSignIn(
+        clientId: _googleClientId.isNotEmpty ? _googleClientId : null,
+        serverClientId: _googleClientId.isNotEmpty ? _googleClientId : null,
+        scopes: const ['email', 'profile'],
+      );
+      final account = await googleSignIn.signIn();
+      if (account == null) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        AppSnackBar.show(
+          context,
+          'Gagal mendapatkan Google ID Token. Pastikan GOOGLE_CLIENT_ID sudah dikonfigurasi.',
+          isError: true,
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      await _submitGoogleOAuth(idToken: idToken);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppSnackBar.show(
+        context,
+        'Gagal masuk dengan Google: $error',
+        isError: true,
+      );
+    }
   }
 
   Future<void> _submitGoogleOAuth({

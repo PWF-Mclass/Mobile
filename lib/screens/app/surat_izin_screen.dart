@@ -39,6 +39,7 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
   DateTime? _tanggalSampai;
   bool _isLoading = false;
   bool _isPickingLampiran = false;
+  String? _historyLoadError;
   PlatformFile? _lampiran;
   int _lampiranSizeBytes = 0;
 
@@ -55,9 +56,26 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
     super.initState();
     _selectedKategori = widget.initialIndex;
     if (AuthService.instance.isAuthenticated) {
-      AuthService.instance
-          .fetchLeaveRequests()
-          .catchError((_) => const <LeaveRequestModel>[]);
+      _loadLeaveHistory();
+    }
+  }
+
+  Future<void> _loadLeaveHistory() async {
+    if (!AuthService.instance.isAuthenticated) return;
+    if (mounted) {
+      setState(() => _historyLoadError = null);
+    }
+    try {
+      await AuthService.instance.fetchLeaveRequests();
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      setState(() => _historyLoadError = err.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _historyLoadError =
+            'Gagal memuat riwayat pengajuan surat izin dari server.',
+      );
     }
   }
 
@@ -362,6 +380,13 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
     } on ApiException catch (error) {
       if (!mounted) return;
       AppSnackBar.show(context, error.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      AppSnackBar.show(
+        context,
+        'Gagal membatalkan pengajuan surat izin: $error',
+        isError: true,
+      );
     }
   }
 
@@ -379,9 +404,7 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
           bottom: false,
           child: RefreshIndicator(
             color: AppColors.primary,
-            onRefresh: () => AuthService.instance
-                .fetchLeaveRequests()
-                .catchError((_) => const <LeaveRequestModel>[]),
+            onRefresh: _loadLeaveHistory,
             child: SingleChildScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -573,7 +596,7 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
                         ),
                       ),
                       const Text(
-                        'PDF/JPG/PNG • Maks. 10 MB',
+                        'PDF/JPG/PNG • Maks. 5 MB',
                         style: TextStyle(
                           fontSize: 11,
                           color: AppColors.textSecondary,
@@ -898,7 +921,38 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            if (items.isEmpty)
+            if (_historyLoadError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFFECACA)),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        _historyLoadError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF991B1B),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _loadLeaveHistory,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Coba Lagi'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (items.isEmpty && _historyLoadError == null)
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -1170,9 +1224,11 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
                       color: Colors.white.withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Text(
-                      'Semester Genap',
-                      style: TextStyle(
+                    child: Text(
+                      DateTime.now().toUtc().add(const Duration(hours: 7)).month >= 7
+                          ? 'Semester Ganjil'
+                          : 'Semester Genap',
+                      style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: Colors.white,

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
+import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
+import '../../widgets/app_snackbar.dart';
 import '../../widgets/school_location_map.dart';
 
 class MapPickerScreen extends StatefulWidget {
@@ -12,6 +15,51 @@ class MapPickerScreen extends StatefulWidget {
 
 class _MapPickerScreenState extends State<MapPickerScreen> {
   bool? _withinSchoolRadius;
+  bool _isConfirming = false;
+
+  Future<void> _confirmLocation() async {
+    if (_isConfirming) return;
+    setState(() => _isConfirming = true);
+    try {
+      final gps = await AuthService.instance.resolveCurrentGpsPosition();
+      final cfg = AuthService.instance.schoolConfig;
+      final dist = Geolocator.distanceBetween(
+        gps.latitude,
+        gps.longitude,
+        cfg.latitude,
+        cfg.longitude,
+      );
+      if (!mounted) return;
+      setState(() => _isConfirming = false);
+
+      if (dist > cfg.radiusMeters) {
+        setState(() => _withinSchoolRadius = false);
+        AppSnackBar.show(
+          context,
+          'Lokasi Anda berada di luar radius sekolah (${dist.round()}m / maks. ${cfg.radiusMeters.round()}m).',
+          isError: true,
+        );
+        return;
+      }
+
+      Navigator.pop(
+        context,
+        'Dalam radius sekolah (${dist.round()}m / maks. ${cfg.radiusMeters.round()}m)',
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isConfirming = false);
+      AppSnackBar.show(context, e.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isConfirming = false);
+      AppSnackBar.show(
+        context,
+        'Gagal memverifikasi titik GPS perangkat.',
+        isError: true,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +87,8 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             left: 20,
             right: 20,
             child: ElevatedButton(
-              onPressed: _withinSchoolRadius == true
-                  ? () {
-                      Navigator.pop(context, true);
-                    }
+              onPressed: (_withinSchoolRadius == true && !_isConfirming)
+                  ? _confirmLocation
                   : null,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,

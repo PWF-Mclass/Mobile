@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/auth_service.dart';
+import '../widgets/app_snackbar.dart';
 import '../widgets/floating_bottom_nav.dart';
 import 'app/dashboard_screen.dart';
 import 'app/riwayat_screen.dart';
@@ -32,6 +34,17 @@ class _MainShellState extends State<MainShell> {
       SuratIzinScreen(onBackToHome: _goToHome),
       ProfilScreen(onBackToHome: _goToHome),
     ];
+
+    if (AuthService.instance.isOfflineSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppSnackBar.show(
+          context,
+          'Tidak dapat terhubung ke server. Menampilkan data tersimpan (mode offline).',
+          isError: true,
+        );
+      });
+    }
   }
 
   void _goToHome() {

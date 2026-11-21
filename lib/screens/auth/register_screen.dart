@@ -89,6 +89,7 @@ class _RegisterPageState extends State<RegisterPage>
       strength = 0.66; // Sedang
     }
 
+    if (!mounted) return;
     setState(() {
       _passwordStrength = strength;
       if (strength == 0.0) {

@@ -30,7 +30,7 @@ class PresensiDetailScreen extends StatelessWidget {
     final resolvedPhotoUrl =
         (photoUrl != null && photoUrl!.trim().isNotEmpty)
         ? photoUrl!.trim()
-        : AuthService.instance.faceStatus?.referencePhotoUrl;
+        : null;
 
     return BlurBackground(
       child: Scaffold(

@@ -86,7 +86,17 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
           _hasConsented = true;
         }
       });
-    } catch (_) {}
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      AppSnackBar.show(context, error.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      AppSnackBar.show(
+        context,
+        'Gagal memuat status pendaftaran wajah. Periksa koneksi Anda.',
+        isError: true,
+      );
+    }
   }
 
   @override

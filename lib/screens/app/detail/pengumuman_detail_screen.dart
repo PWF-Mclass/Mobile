@@ -98,8 +98,20 @@ class _PengumumanDetailScreenState extends State<PengumumanDetailScreen> {
             ? 'Sekolah (Semua Warga Sekolah)'
             : 'Sekolah (Target: ${detail.audience})';
       });
+    } on ApiException catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err.message)),
+        );
+      }
     } catch (_) {
-      // Tetap tampilkan data awal jika gagal menyegarkan
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal menyegarkan detail pengumuman dari server.'),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isRefreshing = false);

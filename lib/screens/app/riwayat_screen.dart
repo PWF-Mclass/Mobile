@@ -29,20 +29,26 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   String? _loadError;
   StudentMonthlyAttendanceResult? _monthlyResult;
 
-  static const _months = [
-    'Januari 2026',
-    'Februari 2026',
-    'Maret 2026',
-    'April 2026',
-    'Mei 2026',
-    'Juni 2026',
-    'Juli 2026',
-    'Agustus 2026',
-    'September 2026',
-    'Oktober 2026',
-    'November 2026',
-    'Desember 2026',
+  static const _monthNames = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
   ];
+
+  int get _activeYear =>
+      DateTime.now().toUtc().add(const Duration(hours: 7)).year;
+
+  List<String> get _months =>
+      _monthNames.map((m) => '$m $_activeYear').toList(growable: false);
 
   static const _shortDays = ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MIN'];
   static const _fullDays = [
@@ -72,12 +78,8 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    if (AuthService.instance.isAuthenticated && now.year == 2026) {
-      _selectedMonth = _months[now.month - 1];
-    } else {
-      _selectedMonth = 'Maret 2026';
-    }
+    final nowWib = DateTime.now().toUtc().add(const Duration(hours: 7));
+    _selectedMonth = _months[nowWib.month - 1];
     if (AuthService.instance.isAuthenticated) {
       _loadMonthlyData();
     }
@@ -88,7 +90,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
     final monthNum = (idx >= 0 ? idx + 1 : DateTime.now().month)
         .toString()
         .padLeft(2, '0');
-    return '2026-$monthNum';
+    return '$_activeYear-$monthNum';
   }
 
   Future<void> _loadMonthlyData() async {
@@ -101,6 +103,9 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
       final results = await Future.wait<Object?>([
         AuthService.instance.fetchMonthlyAttendance(month: _selectedMonthKey),
         AuthService.instance.fetchTodayAttendance().catchError((_) => null),
+        AuthService.instance
+            .fetchLeaveRequests()
+            .catchError((_) => const <LeaveRequestModel>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -437,7 +442,10 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                   .toList(),
               onChanged: (value) {
                 if (value != null && value != _selectedMonth) {
-                  setState(() => _selectedMonth = value);
+                  setState(() {
+                    _selectedMonth = value;
+                    _monthlyResult = null;
+                  });
                   _loadMonthlyData();
                 }
               },
@@ -690,37 +698,42 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
           ],
         ),
         const SizedBox(height: 12),
+        if (_loadError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    _loadError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton.icon(
+                    onPressed: _loadMonthlyData,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Coba Lagi'),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (_isLoading && records.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 28),
             child: Center(child: CircularProgressIndicator()),
           )
         else if (_loadError != null && records.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  _loadError!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextButton.icon(
-                  onPressed: _loadMonthlyData,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Coba Lagi'),
-                ),
-              ],
-            ),
-          )
+          const SizedBox.shrink()
         else if (records.isEmpty)
           Container(
             padding: const EdgeInsets.all(20),
@@ -746,17 +759,27 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                 item: item,
                 onTap: () {
                   if (item.status == 'Izin' || item.status == 'Sakit') {
+                    final matchedLeave = AuthService.instance.leaveRequests
+                        .cast<LeaveRequestModel?>()
+                        .firstWhere(
+                          (lr) =>
+                              lr != null &&
+                              lr.categoryLabel.toLowerCase() ==
+                                  item.kategori.toLowerCase(),
+                          orElse: () => null,
+                        );
                     Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => RiwayatIzinDetailScreen(
+                          leaveRequest: matchedLeave,
                           kategori: item.kategori,
                           tanggal: item.date,
                           deskripsi: item.status == 'Izin'
                               ? item.statusDetail
                               : null,
-                          lampiran: item.hasAttachment
-                              ? 'Surat_Dokter_Klinik.pdf'
+                          lampiran: matchedLeave != null
+                              ? 'Lampiran_Izin_${matchedLeave.id}.${matchedLeave.attachmentExtension}'
                               : null,
                         ),
                       ),

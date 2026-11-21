@@ -101,14 +101,23 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           AppSnackBar.show(context, 'Notifikasi push perangkat dinonaktifkan.');
         }
       } else {
+        const envFcmToken = String.fromEnvironment('FCM_DEVICE_TOKEN');
+        if (envFcmToken.isEmpty) {
+          if (mounted) {
+            AppSnackBar.show(
+              context,
+              'Token FCM perangkat belum tersedia. Konfigurasi Firebase Cloud Messaging diperlukan untuk push notifikasi native.',
+              isError: true,
+            );
+          }
+          return;
+        }
         final platform =
             !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
             ? 'ios'
             : 'android';
-        final generatedToken =
-            'fcm_${platform}_${DateTime.now().millisecondsSinceEpoch}';
         await AuthService.instance.registerDeviceToken(
-          token: generatedToken,
+          token: envFcmToken,
           platform: platform,
         );
         if (mounted) {
@@ -130,6 +139,17 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     }
   }
 
+  String _formatCheckInTimeWib(Object? rawCheckIn) {
+    final raw = (rawCheckIn ?? '').toString().trim();
+    if (raw.isEmpty) return '-';
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return raw;
+    final wib = parsed.toUtc().add(const Duration(hours: 7));
+    final hh = wib.hour.toString().padLeft(2, '0');
+    final mm = wib.minute.toString().padLeft(2, '0');
+    return '$hh.$mm WIB';
+  }
+
   Future<void> _handleNotificationTap(NotificationItemModel item) async {
     if (!item.isRead) {
       setState(() {
@@ -137,7 +157,21 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
             .map((n) => n.id == item.id ? n.copyWith(isRead: true) : n)
             .toList();
       });
-      AuthService.instance.markNotificationRead(item.id).catchError((_) => item);
+      AuthService.instance.markNotificationRead(item.id).catchError((Object e) {
+        if (mounted) {
+          setState(() {
+            _notifications = _notifications
+                .map((n) => n.id == item.id ? n.copyWith(isRead: false) : n)
+                .toList();
+          });
+          AppSnackBar.show(
+            context,
+            'Gagal memperbarui status baca notifikasi.',
+            isError: true,
+          );
+        }
+        return item;
+      });
     }
 
     if (!mounted) return;
@@ -153,7 +187,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           builder: (_) => PresensiDetailScreen(
             statusLabel: item.title,
             dateText: _formatTimestamp(item.createdAt),
-            checkInTime: (item.data?['check_in_at'] ?? '-').toString(),
+            checkInTime: _formatCheckInTimeWib(item.data?['check_in_at']),
             locationText: AuthService.instance.schoolConfig.schoolName,
             note: item.body,
             isSuccessStatus: item.type == 'attendance_recorded',
@@ -161,14 +195,34 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
         ),
       );
     } else if (item.isLeaveType) {
+      final rawLeaveId =
+          item.data?['leave_id'] ??
+          item.data?['leave_request_id'] ??
+          item.data?['id'];
+      final leaveId = rawLeaveId is num
+          ? rawLeaveId.toInt()
+          : int.tryParse(rawLeaveId?.toString() ?? '');
+      final matchedLeave = leaveId != null
+          ? AuthService.instance.leaveRequests
+                .cast<LeaveRequestModel?>()
+                .firstWhere((lr) => lr?.id == leaveId, orElse: () => null)
+          : null;
+      final statusLabel = item.type == 'leave_approved'
+          ? 'Disetujui Wali Kelas'
+          : item.type == 'leave_rejected'
+              ? 'Ditolak Wali Kelas'
+              : 'Menunggu Persetujuan';
       final category = (item.data?['category'] ?? 'Izin').toString();
       final startDate = (item.data?['start_date'] ?? item.createdAt).toString();
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => RiwayatIzinDetailScreen(
+            leaveId: leaveId,
+            leaveRequest: matchedLeave,
             kategori: category,
             tanggal: startDate,
+            status: statusLabel,
             deskripsi: item.body,
             lampiran: null,
           ),
@@ -467,14 +521,57 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     }
 
     return Column(
-      children: items
-          .map(
-            (item) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _buildNotificationApiCard(item),
+      children: [
+        if (_loadError != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: AppColors.error,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _loadError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF991B1B),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loadNotifications,
+                    child: const Text(
+                      'Coba Lagi',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.error,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          )
-          .toList(),
+          ),
+        ...items.map(
+          (item) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _buildNotificationApiCard(item),
+          ),
+        ),
+      ],
     );
   }
 

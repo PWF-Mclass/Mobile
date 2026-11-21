@@ -6,6 +6,7 @@ import '../../utils/colors.dart';
 import '../../utils/leave_attachment.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/profile_avatar.dart';
+import 'notifikasi_screen.dart';
 
 class SuratIzinBerhasilScreen extends StatelessWidget {
   const SuratIzinBerhasilScreen({
@@ -165,7 +166,12 @@ class _Header extends StatelessWidget {
         ),
         const Spacer(),
         IconButton(
-          onPressed: () {},
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotifikasiScreen()),
+            );
+          },
           icon: const Icon(
             Icons.notifications_none,
             color: AppColors.primary,

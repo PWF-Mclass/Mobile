@@ -11,12 +11,13 @@ class RiwayatIzinDetailScreen extends StatefulWidget {
   const RiwayatIzinDetailScreen({
     super.key,
     this.kategori = 'Sakit',
-    this.tanggal = '17 Maret 2026',
-    this.status = 'Disetujui Wali Kelas',
+    this.tanggal = '-',
+    this.status = 'Menunggu Persetujuan',
     this.deskripsi,
-    this.lampiran = 'Surat_Dokter_Klinik.pdf',
+    this.lampiran,
     this.notificationFromTabIndex = 1,
     this.leaveRequest,
+    this.leaveId,
   });
 
   final String kategori;
@@ -26,6 +27,7 @@ class RiwayatIzinDetailScreen extends StatefulWidget {
   final String? lampiran;
   final int notificationFromTabIndex;
   final LeaveRequestModel? leaveRequest;
+  final int? leaveId;
 
   @override
   State<RiwayatIzinDetailScreen> createState() =>
@@ -45,13 +47,23 @@ class _RiwayatIzinDetailScreenState extends State<RiwayatIzinDetailScreen> {
   }
 
   Future<void> _refreshDetail() async {
-    final id = _detail?.id;
+    final id = _detail?.id ?? widget.leaveId;
     if (id == null || id <= 0 || !AuthService.instance.isAuthenticated) return;
     try {
       final fresh = await AuthService.instance.fetchLeaveRequestById(id);
       if (!mounted) return;
       setState(() => _detail = fresh);
-    } catch (_) {}
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      AppSnackBar.show(context, err.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      AppSnackBar.show(
+        context,
+        'Gagal memuat detail pengajuan surat izin dari server.',
+        isError: true,
+      );
+    }
   }
 
   String get _displayKategori => _detail?.categoryLabel ?? widget.kategori;

@@ -29,12 +29,10 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   late List<FocusNode> _focusNodes;
   bool _isLoading = false;
   bool _isResending = false;
-  String? _currentDevOtp;
 
   @override
   void initState() {
     super.initState();
-    _currentDevOtp = widget.devOtp;
     _controllers = List.generate(_otpLength, (_) => TextEditingController());
     _focusNodes = List.generate(_otpLength, (_) => FocusNode());
   }
@@ -95,16 +93,11 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     if (_isResending) return;
     setState(() => _isResending = true);
     try {
-      final result = await AuthService.instance.requestPasswordResetOtp(
+      await AuthService.instance.requestPasswordResetOtp(
         email: widget.email,
       );
       if (!mounted) return;
-      setState(() {
-        _isResending = false;
-        if (result.devOtp != null) {
-          _currentDevOtp = result.devOtp;
-        }
-      });
+      setState(() => _isResending = false);
       AppSnackBar.show(context, 'Kode OTP baru telah dikirim.');
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -272,21 +265,6 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                         ),
                       ),
                     ),
-
-                    if (_currentDevOtp != null &&
-                        _currentDevOtp!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Center(
-                        child: Text(
-                          'Kode OTP Dev: $_currentDevOtp',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textHint,
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
