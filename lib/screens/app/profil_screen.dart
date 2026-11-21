@@ -77,19 +77,38 @@ class _ProfilScreenState extends State<ProfilScreen> {
     });
   }
 
+  String? _profileLoadError;
+
   Future<void> _loadProfileFromBackend() async {
     if (!AuthService.instance.isAuthenticated) return;
-    await AuthService.instance
-        .fetchStudentProfile()
-        .catchError((_) => <String, dynamic>{});
+    if (mounted) {
+      setState(() => _profileLoadError = null);
+    }
+
+    String? firstError;
+    void recordError(Object err) {
+      firstError ??= err is ApiException
+          ? err.message
+          : 'Gagal memuat data profil dari server.';
+    }
+
+    await AuthService.instance.fetchStudentProfile().catchError((Object e) {
+      recordError(e);
+      return <String, dynamic>{};
+    });
     final homeroom = await AuthService.instance.fetchHomeroomTeacher();
     final faceStatus = await AuthService.instance.fetchFaceStatus().catchError(
-      (_) => const FaceEnrollmentStatus(enrolled: false, samples: 0),
+      (Object e) {
+        recordError(e);
+        return _faceStatus ??
+            const FaceEnrollmentStatus(enrolled: false, samples: 0);
+      },
     );
     if (!mounted) return;
     setState(() {
       _homeroomTeacher = homeroom;
       _faceStatus = faceStatus;
+      _profileLoadError = firstError;
     });
   }
 
@@ -103,22 +122,47 @@ class _ProfilScreenState extends State<ProfilScreen> {
       ),
     );
     if (!mounted || completed != true) return;
-    final updatedStatus = await AuthService.instance
-        .fetchFaceStatus()
-        .catchError(
-          (_) => const FaceEnrollmentStatus(enrolled: true, samples: 3),
-        );
-    if (!mounted) return;
-    setState(() {
-      _faceStatus = updatedStatus;
-    });
+    try {
+      final updatedStatus = await AuthService.instance.fetchFaceStatus();
+      if (!mounted) return;
+      setState(() {
+        _faceStatus = updatedStatus;
+      });
+    } on ApiException catch (err) {
+      if (!mounted) return;
+      AppSnackBar.show(context, err.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      AppSnackBar.show(
+        context,
+        'Gagal menyegarkan status biometrik wajah dari server.',
+        isError: true,
+      );
+    }
   }
 
   bool _isNumeric(TextEditingController controller) =>
       RegExp(r'^\d+$').hasMatch(controller.text);
 
+  bool get _hasUnsavedChanges {
+    final newPhone = _waController.text.trim();
+    final newAddress = _alamatController.text.trim();
+    final currentPhone = StudentProfile.instance.phoneNumber.trim();
+    final currentAddress = StudentProfile.instance.address.trim();
+    return newPhone != currentPhone || newAddress != currentAddress;
+  }
+
   Future<void> _handleSave() async {
     setState(() {});
+    if (!_hasUnsavedChanges) {
+      AppSnackBar.show(
+        context,
+        'Data belum diperbarui karena belum ada perubahan data.',
+        isError: true,
+      );
+      return;
+    }
+
     if (!_isNumeric(_waController)) {
       AppSnackBar.show(
         context,
@@ -308,6 +352,9 @@ class _ProfilScreenState extends State<ProfilScreen> {
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     bool isSubmitting = false;
+    bool obscureCurrent = true;
+    bool obscureNew = true;
+    bool obscureConfirm = true;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -352,7 +399,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: currentCtrl,
-                      obscureText: true,
+                      obscureText: obscureCurrent,
                       decoration: InputDecoration(
                         labelText: 'Kata Sandi Saat Ini',
                         filled: true,
@@ -361,12 +408,23 @@ class _ProfilScreenState extends State<ProfilScreen> {
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
                         ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscureCurrent
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () => setModalState(
+                            () => obscureCurrent = !obscureCurrent,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: newCtrl,
-                      obscureText: true,
+                      obscureText: obscureNew,
                       decoration: InputDecoration(
                         labelText: 'Kata Sandi Baru (Min. 8 karakter)',
                         filled: true,
@@ -375,12 +433,23 @@ class _ProfilScreenState extends State<ProfilScreen> {
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
                         ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscureNew
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () => setModalState(
+                            () => obscureNew = !obscureNew,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: confirmCtrl,
-                      obscureText: true,
+                      obscureText: obscureConfirm,
                       decoration: InputDecoration(
                         labelText: 'Konfirmasi Kata Sandi Baru',
                         filled: true,
@@ -388,6 +457,17 @@ class _ProfilScreenState extends State<ProfilScreen> {
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscureConfirm
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () => setModalState(
+                            () => obscureConfirm = !obscureConfirm,
+                          ),
                         ),
                       ),
                     ),
@@ -413,11 +493,24 @@ class _ProfilScreenState extends State<ProfilScreen> {
                                     AppSnackBar.show(this.context, msg);
                                   }
                                 } on ApiException catch (e) {
-                                  setModalState(() => isSubmitting = false);
+                                  if (sheetContext.mounted) {
+                                    setModalState(() => isSubmitting = false);
+                                  }
                                   if (mounted) {
                                     AppSnackBar.show(
                                       this.context,
                                       e.message,
+                                      isError: true,
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (sheetContext.mounted) {
+                                    setModalState(() => isSubmitting = false);
+                                  }
+                                  if (mounted) {
+                                    AppSnackBar.show(
+                                      this.context,
+                                      'Gagal memperbarui kata sandi: $e',
                                       isError: true,
                                     );
                                   }
@@ -446,7 +539,22 @@ class _ProfilScreenState extends State<ProfilScreen> {
   }
 
   Future<void> _showActiveSessionsSheet() async {
-    final sessions = await AuthService.instance.listSessions();
+    List<ActiveSessionItem> sessions;
+    try {
+      sessions = await AuthService.instance.listSessions();
+    } on ApiException catch (e) {
+      if (mounted) AppSnackBar.show(context, e.message, isError: true);
+      return;
+    } catch (_) {
+      if (mounted) {
+        AppSnackBar.show(
+          context,
+          'Gagal memuat daftar sesi perangkat aktif.',
+          isError: true,
+        );
+      }
+      return;
+    }
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -535,15 +643,33 @@ class _ProfilScreenState extends State<ProfilScreen> {
                               color: AppColors.error,
                             ),
                             onPressed: () async {
-                              await AuthService.instance.revokeSession(s.id);
-                              if (sheetContext.mounted) {
-                                Navigator.pop(sheetContext);
-                              }
-                              if (mounted) {
-                                AppSnackBar.show(
-                                  context,
-                                  'Sesi perangkat berhasil dicabut.',
-                                );
+                              try {
+                                await AuthService.instance.revokeSession(s.id);
+                                if (sheetContext.mounted) {
+                                  Navigator.pop(sheetContext);
+                                }
+                                if (mounted) {
+                                  AppSnackBar.show(
+                                    context,
+                                    'Sesi perangkat berhasil dicabut.',
+                                  );
+                                }
+                              } on ApiException catch (e) {
+                                if (mounted) {
+                                  AppSnackBar.show(
+                                    context,
+                                    e.message,
+                                    isError: true,
+                                  );
+                                }
+                              } catch (_) {
+                                if (mounted) {
+                                  AppSnackBar.show(
+                                    context,
+                                    'Gagal mencabut sesi perangkat.',
+                                    isError: true,
+                                  );
+                                }
                               }
                             },
                           ),
@@ -577,6 +703,51 @@ class _ProfilScreenState extends State<ProfilScreen> {
               ),
               const SizedBox(height: 16),
               _buildTitleBar(),
+              if (_profileLoadError != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFECACA)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: AppColors.error,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _profileLoadError!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF991B1B),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadProfileFromBackend,
+                        child: const Text(
+                          'Coba Lagi',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               _buildStudentCard(),
               const SizedBox(height: 16),
