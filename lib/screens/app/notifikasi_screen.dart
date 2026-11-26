@@ -702,16 +702,16 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      i == 0
-                          ? Icons.crop_square
-                          : i == 1
-                          ? Icons.how_to_reg_outlined
-                          : Icons.campaign_outlined,
-                      size: 14,
-                      color: selected ? Colors.white : AppColors.textSecondary,
-                    ),
-                    const SizedBox(width: 6),
+                    if (i != 0) ...[
+                      Icon(
+                        i == 1
+                            ? Icons.how_to_reg_outlined
+                            : Icons.campaign_outlined,
+                        size: 14,
+                        color: selected ? Colors.white : AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     Text(
                       _tabs[i],
                       style: TextStyle(

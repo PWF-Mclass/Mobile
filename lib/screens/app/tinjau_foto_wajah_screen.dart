@@ -104,7 +104,7 @@ class _TinjauFotoWajahScreenState extends State<TinjauFotoWajahScreen> {
         ? '${(result.similarity! * 100).toStringAsFixed(1)}%'
         : '-';
     final distanceInfo = result.distanceMeters != null
-        ? '${result.distanceMeters!.toStringAsFixed(1)}m / batas ${result.radiusMeters?.toStringAsFixed(0) ?? 15}m'
+        ? '${result.distanceMeters!.toStringAsFixed(1)}m / batas ${result.radiusMeters?.toStringAsFixed(0) ?? 100}m'
         : 'Dalam radius sekolah';
     final isLate = result.status == 'terlambat';
 

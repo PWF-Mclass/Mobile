@@ -317,7 +317,7 @@ class _LoginPageState extends State<LoginPage>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                 child: const AuthBrandHeader(
-                  title: 'Selamat Datang\ndi M-Class',
+                  title: 'Selamat Datang di M-Class',
                   description:
                       'Silakan login untuk mengakses presensi digital.',
                 ),

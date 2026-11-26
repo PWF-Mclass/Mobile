@@ -22,7 +22,7 @@ class SchoolLocationMap extends StatefulWidget {
     -7.8959,
     112.6693,
   );
-  static const double attendanceRadiusMeters = 15;
+  static const double attendanceRadiusMeters = 100;
 
   final double initialZoom;
   final ValueChanged<String>? onLocationStatusChanged;

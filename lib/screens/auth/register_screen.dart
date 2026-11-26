@@ -223,7 +223,7 @@ class _RegisterPageState extends State<RegisterPage>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                 child: const AuthBrandHeader(
-                  title: 'Buat Akun\nM-Class',
+                  title: 'Buat Akun M-Class',
                   description:
                       'Langkah 1 dari 2: lengkapi data untuk foto wajah.',
                 ),

@@ -9,9 +9,11 @@ class BlurBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFC8E6C9), // Hijau mint muda
-      child: child,
+    return SizedBox.expand(
+      child: ColoredBox(
+        color: const Color(0xFFC8E6C9), // Hijau mint muda
+        child: child,
+      ),
     );
   }
 }
