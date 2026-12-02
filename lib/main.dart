@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -43,6 +44,31 @@ class _MyAppState extends State<MyApp> {
         textTheme: GoogleFonts.plusJakartaSansTextTheme(),
         fontFamily: GoogleFonts.plusJakartaSans().fontFamily,
       ),
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        final width = MediaQuery.sizeOf(context).width;
+        if (kIsWeb && width > 540) {
+          return ColoredBox(
+            color: const Color(0xFFE6F4EA),
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 460),
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 28,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ClipRect(child: child),
+              ),
+            ),
+          );
+        }
+        return child;
+      },
       home: FutureBuilder<void>(
         future: _profileLoad,
         builder: (context, snapshot) {

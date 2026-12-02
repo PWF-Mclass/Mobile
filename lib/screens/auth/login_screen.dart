@@ -290,8 +290,10 @@ class _LoginPageState extends State<LoginPage>
 
     return Scaffold(
       backgroundColor: bgColor,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(
@@ -307,68 +309,74 @@ class _LoginPageState extends State<LoginPage>
           },
         ),
       ),
-      body: Stack(
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            const SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-                child: const AuthBrandHeader(
+                padding: EdgeInsets.fromLTRB(20, 6, 20, 22),
+                child: AuthBrandHeader(
                   title: 'Selamat Datang di M-Class',
                   description:
                       'Silakan login untuk mengakses presensi digital.',
                 ),
               ),
             ),
-          ),
-
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SlideTransition(
-              position: _slideAnimation,
-              child: Container(
-                height: MediaQuery.of(context).size.height * 0.65,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [
-                      AppColors.buttonGradientStart,
-                      AppColors.buttonGradientEnd,
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: SlideTransition(
+                position: _slideAnimation,
+                child: Container(
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        AppColors.buttonGradientStart,
+                        AppColors.buttonGradientEnd,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(36),
+                      topRight: Radius.circular(36),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black12,
+                        blurRadius: 20,
+                        offset: Offset(0, -5),
+                      ),
                     ],
                   ),
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(40),
-                    topRight: Radius.circular(40),
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black12,
-                      blurRadius: 20,
-                      offset: Offset(0, -5),
+                  child: Container(
+                    margin: const EdgeInsets.only(
+                      top: 2,
+                      left: 1.5,
+                      right: 1.5,
                     ),
-                  ],
-                ),
-                child: Container(
-                  margin: const EdgeInsets.only(top: 2, left: 1.5, right: 1.5),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(38),
-                      topRight: Radius.circular(38),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(34),
+                        topRight: Radius.circular(34),
+                      ),
                     ),
-                  ),
-                  child: Form(
-                    key: _formKey,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(28, 30, 28, 28),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
+                    child: Form(
+                      key: _formKey,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          24,
+                          28,
+                          24,
+                          MediaQuery.of(context).padding.bottom + 28,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                           _buildLabel('Email / NISN'),
                           const SizedBox(height: 8),
                           _buildTextField(
@@ -571,16 +579,17 @@ class _LoginPageState extends State<LoginPage>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
-                        ],
+                            const SizedBox(height: 10),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

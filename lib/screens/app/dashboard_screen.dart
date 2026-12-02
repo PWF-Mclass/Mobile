@@ -247,7 +247,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onRefresh: _refreshDashboardData,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 128),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -282,31 +282,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           const ProfileAvatar(size: 44, borderColor: Colors.white),
           const SizedBox(width: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _greetingText(),
-                style: const TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textSecondary,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _greetingText(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-              Text(
-                StudentProfile.instance.name,
-                style: const TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                  letterSpacing: -0.5,
+                Text(
+                  StudentProfile.instance.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           const AppNotificationButton(),
         ],
       ),
@@ -832,17 +838,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             : const Color(0xFFE65100),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        isEnrolled
-                            ? 'Biometrik Wajah Aktif (${faceStatus?.samples ?? 3} Sampel)'
-                            : 'Wajah Belum Terdaftar (Wajib Enrollment)',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: isEnrolled
-                              ? AppColors.primary
-                              : const Color(0xFFE65100),
+                      Flexible(
+                        child: Text(
+                          isEnrolled
+                              ? 'Biometrik Wajah Aktif (${faceStatus?.samples ?? 3} Sampel)'
+                              : 'Wajah Belum Terdaftar (Wajib Enrollment)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: isEnrolled
+                                ? AppColors.primary
+                                : const Color(0xFFE65100),
+                          ),
                         ),
                       ),
                     ],
@@ -958,19 +968,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         size: 22,
                       ),
                       const SizedBox(width: 10),
-                      Text(
-                        needsLateReason
-                            ? 'Isi Alasan Keterlambatan'
-                            : hasCheckedIn
-                            ? 'Sudah Presensi (${today?.statusLabel})'
-                            : needsEnrollment
-                            ? 'Daftarkan Wajah Sekarang'
-                            : 'Scan Wajah Sekarang',
-                        style: const TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                      Flexible(
+                        child: Text(
+                          needsLateReason
+                              ? 'Isi Alasan Keterlambatan'
+                              : hasCheckedIn
+                              ? 'Sudah Presensi (${today?.statusLabel})'
+                              : needsEnrollment
+                              ? 'Daftarkan Wajah Sekarang'
+                              : 'Scan Wajah Sekarang',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ],

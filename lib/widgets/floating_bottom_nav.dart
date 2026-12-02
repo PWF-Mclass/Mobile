@@ -101,6 +101,8 @@ class _BottomNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 370;
+
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -108,7 +110,7 @@ class _BottomNavItem extends StatelessWidget {
         duration: const Duration(milliseconds: 350),
         curve: Curves.easeOutCubic,
         padding: EdgeInsets.symmetric(
-          horizontal: isActive ? 14 : 12,
+          horizontal: isActive ? (compact ? 11 : 14) : (compact ? 8 : 12),
           vertical: 12,
         ),
         decoration: BoxDecoration(

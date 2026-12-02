@@ -424,7 +424,7 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
             child: SingleChildScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 132),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

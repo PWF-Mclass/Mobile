@@ -105,6 +105,7 @@ class _SplashScreenState extends State<SplashScreen>
                       child: Container(
                         width: 140,
                         height: 140,
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(28),
@@ -117,11 +118,9 @@ class _SplashScreenState extends State<SplashScreen>
                           ],
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(18),
                           child: Image.asset(
                             'lib/assets/images/logo m-class.png',
-                            width: 112,
-                            height: 112,
                             fit: BoxFit.contain,
                           ),
                         ),
