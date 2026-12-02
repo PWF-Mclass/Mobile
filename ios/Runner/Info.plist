@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Kamera digunakan untuk mengambil foto wajah saat simulasi registrasi.</string>
+	<string>Kamera digunakan untuk pendaftaran wajah biometrik dan scan wajah saat presensi.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Lokasi GPS digunakan untuk memverifikasi keberadaan siswa di dalam radius sekolah saat presensi.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Akses penyimpanan/galeri digunakan untuk mengunggah foto profil dan lampiran surat izin.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

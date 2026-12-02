@@ -10,6 +10,7 @@ import '../../utils/leave_picker_web_options_stub.dart'
 import '../../widgets/app_header.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
+import '../../widgets/permission_request_dialog.dart';
 import 'detail/riwayat_izin_detail_screen.dart';
 import 'surat_izin_berhasil_screen.dart';
 
@@ -183,6 +184,21 @@ class _SuratIzinScreenState extends State<SuratIzinScreen> {
 
   Future<void> _pickLampiran() async {
     if (_isPickingLampiran) return;
+
+    final allowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.storage,
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      AppSnackBar.show(
+        context,
+        'Izin akses file penyimpanan diperlukan untuk memilih lampiran surat izin.',
+        isError: true,
+      );
+      return;
+    }
+
     setState(() => _isPickingLampiran = true);
 
     try {

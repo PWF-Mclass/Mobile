@@ -1,14 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as flutter_map;
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
 import 'package:latlong2/latlong.dart' as osm;
 
 import '../services/auth_service.dart';
 import '../utils/colors.dart';
+import 'permission_request_dialog.dart';
 
 class SchoolLocationMap extends StatefulWidget {
   const SchoolLocationMap({
@@ -18,10 +17,7 @@ class SchoolLocationMap extends StatefulWidget {
     this.onWithinSchoolRadiusChanged,
   });
 
-  static const google_maps.LatLng schoolLocation = google_maps.LatLng(
-    -7.8959,
-    112.6693,
-  );
+  static const osm.LatLng schoolLocation = osm.LatLng(-7.8959, 112.6693);
   static const double attendanceRadiusMeters = 100;
 
   final double initialZoom;
@@ -33,18 +29,14 @@ class SchoolLocationMap extends StatefulWidget {
 }
 
 class _SchoolLocationMapState extends State<SchoolLocationMap> {
-  google_maps.GoogleMapController? _mapController;
-  google_maps.LatLng? _currentLocation;
-  bool _hasLocationPermission = false;
+  final flutter_map.MapController _mapController = flutter_map.MapController();
+  osm.LatLng? _currentLocation;
   bool _isLoadingLocation = true;
   String? _locationError;
 
-  bool get _isAndroid =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-
-  google_maps.LatLng get _activeSchoolLocation {
+  osm.LatLng get _activeSchoolLocation {
     final cfg = AuthService.instance.schoolConfig;
-    return google_maps.LatLng(cfg.latitude, cfg.longitude);
+    return osm.LatLng(cfg.latitude, cfg.longitude);
   }
 
   double get _activeRadiusMeters =>
@@ -53,16 +45,30 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   @override
   void initState() {
     super.initState();
-    _loadCurrentLocation();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadCurrentLocation();
+    });
   }
 
   @override
   void dispose() {
-    _mapController?.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
   Future<void> _loadCurrentLocation() async {
+    final allowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.location,
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      _setLocationError(
+        'Izin akses lokasi ditolak. Izinkan GPS untuk mendeteksi posisi Anda.',
+      );
+      return;
+    }
+
     setState(() {
       _isLoadingLocation = true;
       _locationError = null;
@@ -99,10 +105,7 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
       );
       if (!mounted) return;
 
-      final currentLocation = google_maps.LatLng(
-        position.latitude,
-        position.longitude,
-      );
+      final currentLocation = osm.LatLng(position.latitude, position.longitude);
       final distanceToSchool = Geolocator.distanceBetween(
         currentLocation.latitude,
         currentLocation.longitude,
@@ -113,7 +116,6 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
 
       setState(() {
         _currentLocation = currentLocation;
-        _hasLocationPermission = true;
         _isLoadingLocation = false;
       });
       widget.onLocationStatusChanged?.call(
@@ -122,12 +124,10 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
             : 'Di luar radius sekolah (${distanceToSchool.round()}m / maks. ${radiusM.round()}m)',
       );
       widget.onWithinSchoolRadiusChanged?.call(withinRadius);
-      await _mapController?.animateCamera(
-        google_maps.CameraUpdate.newLatLngZoom(
-          currentLocation,
-          widget.initialZoom,
-        ),
-      );
+
+      try {
+        _mapController.move(currentLocation, widget.initialZoom);
+      } catch (_) {}
     } catch (_) {
       _setLocationError(
         'Gagal mendapatkan lokasi GPS. Pastikan GPS perangkat menyala.',
@@ -139,7 +139,6 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
     if (!mounted) return;
     setState(() {
       _currentLocation = null;
-      _hasLocationPermission = false;
       _isLoadingLocation = false;
       _locationError = message;
     });
@@ -151,64 +150,86 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: AuthService.instance,
-      builder: (context, _) {
-        if (_isAndroid) return _buildGoogleMap();
-        return _buildOpenStreetMap();
-      },
+      builder: (context, _) => _buildOpenStreetMap(),
     );
   }
 
-  Widget _buildGoogleMap() {
-    final schoolPos = _activeSchoolLocation;
-    final radiusM = _activeRadiusMeters;
-    final initialTarget = _currentLocation ?? schoolPos;
+  Widget _buildOpenStreetMap() {
+    final cfg = AuthService.instance.schoolConfig;
+    final schoolLocation = osm.LatLng(cfg.latitude, cfg.longitude);
+    final userLoc = _currentLocation;
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        google_maps.GoogleMap(
-          initialCameraPosition: google_maps.CameraPosition(
-            target: initialTarget,
-            zoom: widget.initialZoom,
+        flutter_map.FlutterMap(
+          mapController: _mapController,
+          options: flutter_map.MapOptions(
+            initialCenter: userLoc ?? schoolLocation,
+            initialZoom: widget.initialZoom,
           ),
-          onMapCreated: (controller) {
-            _mapController = controller;
-            final location = _currentLocation;
-            if (location != null) {
-              controller.animateCamera(
-                google_maps.CameraUpdate.newLatLngZoom(
-                  location,
-                  widget.initialZoom,
+          children: [
+            flutter_map.TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.example.m_class',
+            ),
+            flutter_map.CircleLayer(
+              circles: [
+                flutter_map.CircleMarker(
+                  point: schoolLocation,
+                  radius: cfg.radiusMeters,
+                  useRadiusInMeter: true,
+                  color: AppColors.primary.withValues(alpha: 0.16),
+                  borderColor: AppColors.primary,
+                  borderStrokeWidth: 2,
                 ),
-              );
-            }
-          },
-          myLocationEnabled: _hasLocationPermission,
-          myLocationButtonEnabled: _hasLocationPermission,
-          zoomControlsEnabled: false,
-          mapToolbarEnabled: false,
-          circles: {
-            google_maps.Circle(
-              circleId: const google_maps.CircleId('school_attendance_radius'),
-              center: schoolPos,
-              radius: radiusM,
-              fillColor: AppColors.primary.withValues(alpha: 0.16),
-              strokeColor: AppColors.primary,
-              strokeWidth: 2,
+              ],
             ),
-          },
-          markers: {
-            google_maps.Marker(
-              markerId: const google_maps.MarkerId('school'),
-              position: schoolPos,
-              infoWindow: google_maps.InfoWindow(
-                title: AuthService.instance.schoolConfig.schoolName,
-              ),
-              icon: google_maps.BitmapDescriptor.defaultMarkerWithHue(
-                google_maps.BitmapDescriptor.hueGreen,
+            flutter_map.MarkerLayer(
+              markers: [
+                flutter_map.Marker(
+                  point: schoolLocation,
+                  width: 40,
+                  height: 48,
+                  child: Tooltip(
+                    message: cfg.schoolName,
+                    child: const Icon(
+                      Icons.location_on,
+                      color: AppColors.primary,
+                      size: 40,
+                    ),
+                  ),
+                ),
+                if (userLoc != null)
+                  flutter_map.Marker(
+                    point: userLoc,
+                    width: 28,
+                    height: 28,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1976D2),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.2),
+                            blurRadius: 6,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            flutter_map.SimpleAttributionWidget(
+              alignment: Alignment.topRight,
+              backgroundColor: Colors.white.withValues(alpha: 0.85),
+              source: const Text(
+                'OpenStreetMap contributors',
+                style: TextStyle(fontSize: 10),
               ),
             ),
-          },
+          ],
         ),
         if (_isLoadingLocation)
           const ColoredBox(
@@ -255,86 +276,6 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
                 ),
               ),
             ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildOpenStreetMap() {
-    final cfg = AuthService.instance.schoolConfig;
-    final schoolLocation = osm.LatLng(cfg.latitude, cfg.longitude);
-    final userLoc = _currentLocation != null
-        ? osm.LatLng(_currentLocation!.latitude, _currentLocation!.longitude)
-        : schoolLocation;
-
-    return Stack(
-      children: [
-        flutter_map.FlutterMap(
-          options: flutter_map.MapOptions(
-            initialCenter: schoolLocation,
-            initialZoom: widget.initialZoom,
-          ),
-          children: [
-            flutter_map.TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.example.m_class',
-            ),
-            flutter_map.CircleLayer(
-              circles: [
-                flutter_map.CircleMarker(
-                  point: schoolLocation,
-                  radius: cfg.radiusMeters,
-                  useRadiusInMeter: true,
-                  color: AppColors.primary.withValues(alpha: 0.16),
-                  borderColor: AppColors.primary,
-                  borderStrokeWidth: 2,
-                ),
-              ],
-            ),
-            flutter_map.MarkerLayer(
-              markers: [
-                flutter_map.Marker(
-                  point: schoolLocation,
-                  width: 40,
-                  height: 48,
-                  child: Tooltip(
-                    message: cfg.schoolName,
-                    child: const Icon(
-                      Icons.location_on,
-                      color: AppColors.primary,
-                      size: 40,
-                    ),
-                  ),
-                ),
-                if (_currentLocation != null)
-                  flutter_map.Marker(
-                    point: userLoc,
-                    width: 28,
-                    height: 28,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1976D2),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.5),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            flutter_map.SimpleAttributionWidget(
-              alignment: Alignment.topRight,
-              backgroundColor: Colors.white.withValues(alpha: 0.85),
-              source: const Text(
-                'OpenStreetMap contributors',
-                style: TextStyle(fontSize: 10),
-              ),
-            ),
-          ],
-        ),
-        if (_isLoadingLocation)
-          const ColoredBox(
-            color: Color(0x55FFFFFF),
-            child: Center(child: CircularProgressIndicator()),
           ),
       ],
     );

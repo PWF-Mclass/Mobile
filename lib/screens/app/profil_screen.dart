@@ -9,6 +9,7 @@ import '../../widgets/app_header.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/blur_background.dart';
 import '../../widgets/logout_dialog.dart';
+import '../../widgets/permission_request_dialog.dart';
 import '../../widgets/profile_avatar.dart';
 import '../auth/face_registration_screen.dart';
 import '../auth/login_screen.dart';
@@ -306,6 +307,20 @@ class _ProfilScreenState extends State<ProfilScreen> {
   }
 
   Future<void> _changeProfilePhoto() async {
+    final allowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.storage,
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      AppSnackBar.show(
+        context,
+        'Izin akses penyimpanan/galeri diperlukan untuk memilih foto profil.',
+        isError: true,
+      );
+      return;
+    }
+
     try {
       final image = await ImagePicker().pickImage(
         source: ImageSource.gallery,

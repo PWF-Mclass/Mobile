@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
 import '../../utils/colors.dart';
 import '../../widgets/app_snackbar.dart';
+import '../../widgets/permission_request_dialog.dart';
 
 class FaceRegistrationScreen extends StatefulWidget {
   const FaceRegistrationScreen({
@@ -115,6 +116,21 @@ class _FaceRegistrationScreenState extends State<FaceRegistrationScreen> {
     _cameraController = null;
     await previousController?.dispose();
     if (!mounted) return;
+
+    final allowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.camera,
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      setState(() {
+        _isCameraInitialized = false;
+        _isInitializingCamera = false;
+        _cameraError =
+            'Izin kamera belum diberikan. Izinkan akses kamera lalu tekan "Coba lagi".';
+      });
+      return;
+    }
 
     setState(() {
       _isCameraInitialized = false;

@@ -9,6 +9,7 @@ import '../../widgets/app_header.dart';
 import '../../widgets/app_snackbar.dart';
 import '../../widgets/attendance_reminder_dialog.dart';
 import '../../widgets/blur_background.dart';
+import '../../widgets/permission_request_dialog.dart';
 import '../../widgets/profile_avatar.dart';
 import '../../widgets/school_location_map.dart';
 import '../auth/face_registration_screen.dart';
@@ -195,7 +196,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
 
-    // Pastikan GPS menyala & terhubung sebelum membuka kamera absensi
+    // Pastikan izin lokasi & GPS menyala sebelum membuka kamera absensi
+    final locationAllowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.location,
+    );
+    if (!mounted) return;
+    if (!locationAllowed) {
+      AppSnackBar.show(
+        context,
+        'Izin akses lokasi diperlukan sebelum melakukan absensi.',
+        isError: true,
+      );
+      return;
+    }
+
     try {
       await AuthService.instance.resolveCurrentGpsPosition();
     } on ApiException catch (error) {

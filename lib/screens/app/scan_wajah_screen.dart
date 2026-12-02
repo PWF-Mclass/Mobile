@@ -3,6 +3,7 @@ import 'package:camera/camera.dart';
 
 import '../../utils/colors.dart';
 import '../../widgets/app_snackbar.dart';
+import '../../widgets/permission_request_dialog.dart';
 import 'tinjau_foto_wajah_screen.dart';
 
 class ScanWajahScreen extends StatefulWidget {
@@ -23,7 +24,9 @@ class _ScanWajahScreenState extends State<ScanWajahScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initializeCamera();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _initializeCamera();
+    });
   }
 
   @override
@@ -52,6 +55,20 @@ class _ScanWajahScreenState extends State<ScanWajahScreen>
     _controller = null;
     await previousController?.dispose();
     if (!mounted) return;
+
+    final allowed = await AppPermissionDialog.request(
+      context,
+      type: AppPermissionType.camera,
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      setState(() {
+        _isCameraInitialized = false;
+        _cameraError =
+            'Izin kamera belum diberikan. Izinkan akses kamera lalu tekan "Coba Lagi".';
+      });
+      return;
+    }
 
     setState(() {
       _isCameraInitialized = false;
