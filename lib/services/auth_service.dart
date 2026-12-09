@@ -192,7 +192,7 @@ class SchoolConfigData {
       timezone: (json['timezone'] ?? 'Asia/Jakarta').toString(),
       latitude: (geo['latitude'] as num?)?.toDouble() ?? -7.9826,
       longitude: (geo['longitude'] as num?)?.toDouble() ?? 112.6308,
-      radiusMeters: 100,
+      radiusMeters: (geo['radius_m'] as num?)?.toDouble() ?? 100,
       todayDate: (today['date'] ?? '').toString(),
       todayDayName: (today['day_name'] ?? 'Hari Ini').toString(),
       isSchoolDayToday: today['is_school_day'] != false,

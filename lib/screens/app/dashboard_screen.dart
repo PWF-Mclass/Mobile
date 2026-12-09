@@ -25,7 +25,8 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
   bool _reminderShown = false;
   String _locationStatus = 'Mendeteksi lokasi...';
   String? _dashboardLoadError;
@@ -61,7 +62,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshDashboardData();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Saat pengguna kembali ke aplikasi, ambil ulang konfigurasi sekolah
+    // agar perubahan lokasi/radius dari dashboard admin langsung tersinkron.
+    if (state == AppLifecycleState.resumed &&
+        AuthService.instance.isAuthenticated) {
+      _refreshDashboardData();
+    }
   }
 
   Future<void> _refreshDashboardData() async {

@@ -61,7 +61,16 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(index: _currentIndex, children: _screens),
       bottomNavigationBar: FloatingBottomNav(
         currentIndex: _currentIndex,
-        onTap: (i) => setState(() => _currentIndex = i),
+        onTap: (i) {
+          setState(() => _currentIndex = i);
+          // Saat kembali ke Beranda, sinkronkan lagi lokasi/radius sekolah
+          // dari pengaturan admin agar peta tidak memakai data lama.
+          if (i == 0 && AuthService.instance.isAuthenticated) {
+            AuthService.instance.fetchSchoolConfig().catchError(
+              (_) => AuthService.instance.schoolConfig,
+            );
+          }
+        },
       ),
     );
   }

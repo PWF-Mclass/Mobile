@@ -17,9 +17,6 @@ class SchoolLocationMap extends StatefulWidget {
     this.onWithinSchoolRadiusChanged,
   });
 
-  static const osm.LatLng schoolLocation = osm.LatLng(-7.8959, 112.6693);
-  static const double attendanceRadiusMeters = 100;
-
   final double initialZoom;
   final ValueChanged<String>? onLocationStatusChanged;
   final ValueChanged<bool?>? onWithinSchoolRadiusChanged;
@@ -31,6 +28,8 @@ class SchoolLocationMap extends StatefulWidget {
 class _SchoolLocationMapState extends State<SchoolLocationMap> {
   final flutter_map.MapController _mapController = flutter_map.MapController();
   osm.LatLng? _currentLocation;
+  String? _lastFocusKey;
+  bool _recenterScheduled = false;
   bool _isLoadingLocation = true;
   String? _locationError;
 
@@ -42,12 +41,71 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
   double get _activeRadiusMeters =>
       AuthService.instance.schoolConfig.radiusMeters;
 
+  /// Memfokuskan peta ke titik sekolah dari konfigurasi admin
+  /// (`GET /api/school/config`). Bila posisi GPS siswa cukup dekat, kedua titik
+  /// di-fit sekaligus; jika jauh, peta tetap fokus ke titik sekolah dari admin.
+  /// Dipanggil ulang setiap kali koordinat berubah.
+  void _scheduleRecenter(osm.LatLng school, {osm.LatLng? student}) {
+    if (_recenterScheduled) return;
+
+    var includeStudent = false;
+    if (student != null) {
+      final distance = Geolocator.distanceBetween(
+        school.latitude,
+        school.longitude,
+        student.latitude,
+        student.longitude,
+      );
+      includeStudent = distance <= 1500;
+    }
+
+    final key = includeStudent
+        ? '${school.latitude},${school.longitude}|${student!.latitude},${student.longitude}'
+        : '${school.latitude},${school.longitude}';
+    if (key == _lastFocusKey) return;
+    _lastFocusKey = key;
+    _recenterScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recenterScheduled = false;
+      if (!mounted) return;
+      try {
+        if (includeStudent && student != null) {
+          _mapController.fitCamera(
+            flutter_map.CameraFit.coordinates(
+              coordinates: [school, student],
+              padding: const EdgeInsets.all(44),
+              maxZoom: widget.initialZoom,
+              minZoom: 12,
+            ),
+          );
+        } else {
+          _mapController.move(school, widget.initialZoom);
+        }
+      } catch (_) {
+        // Controller belum siap; percobaan berikutnya akan memindahkan peta.
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadCurrentLocation();
+      if (!mounted) return;
+      _refreshConfigAndLocate();
     });
+  }
+
+  /// Ambil konfigurasi sekolah terbaru (lokasi & radius dari dashboard admin)
+  /// sebelum mendeteksi GPS, supaya peta selalu mengikuti pengaturan admin.
+  Future<void> _refreshConfigAndLocate() async {
+    try {
+      await AuthService.instance.fetchSchoolConfig();
+    } catch (_) {
+      // Offline / gagal: pakai konfigurasi terakhir yang sudah dimuat.
+    }
+    if (!mounted) return;
+    await _loadCurrentLocation();
   }
 
   @override
@@ -125,9 +183,12 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
       );
       widget.onWithinSchoolRadiusChanged?.call(withinRadius);
 
-      try {
-        _mapController.move(currentLocation, widget.initialZoom);
-      } catch (_) {}
+      // Fokuskan peta ke titik sekolah dari admin (dan posisi siswa bila ada)
+      // sehingga perubahan lokasi di dashboard admin selalu terlihat.
+      _scheduleRecenter(
+        osm.LatLng(schoolLat, schoolLng),
+        student: currentLocation,
+      );
     } catch (_) {
       _setLocationError(
         'Gagal mendapatkan lokasi GPS. Pastikan GPS perangkat menyala.',
@@ -159,13 +220,17 @@ class _SchoolLocationMapState extends State<SchoolLocationMap> {
     final schoolLocation = osm.LatLng(cfg.latitude, cfg.longitude);
     final userLoc = _currentLocation;
 
+    // Ikuti perubahan lokasi dari dashboard admin, termasuk saat koordinat
+    // diperbarui setelah layar ini terbuka.
+    _scheduleRecenter(schoolLocation, student: userLoc);
+
     return Stack(
       fit: StackFit.expand,
       children: [
         flutter_map.FlutterMap(
           mapController: _mapController,
           options: flutter_map.MapOptions(
-            initialCenter: userLoc ?? schoolLocation,
+            initialCenter: schoolLocation,
             initialZoom: widget.initialZoom,
           ),
           children: [
