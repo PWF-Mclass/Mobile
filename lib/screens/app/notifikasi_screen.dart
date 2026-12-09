@@ -150,6 +150,30 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     return '$hh.$mm WIB';
   }
 
+  /// Foto bukti presensi diambil dari status presensi hari ini bila notifikasi
+  /// merujuk ke record yang sama (notifikasi tidak menyimpan URL foto).
+  String? _resolveNotificationPhotoUrl(NotificationItemModel item) {
+    final today = AuthService.instance.todayAttendance;
+    final photoUrl = today?.photoUrl;
+    if (today == null || photoUrl == null || photoUrl.trim().isEmpty) {
+      return null;
+    }
+    final rawRecordId = item.data?['record_id'] ?? item.data?['id'];
+    final recordId = rawRecordId is num
+        ? rawRecordId.toInt()
+        : int.tryParse(rawRecordId?.toString() ?? '');
+    if (recordId != null &&
+        today.recordId != null &&
+        recordId == today.recordId) {
+      return photoUrl;
+    }
+    final dataDate = item.data?['date']?.toString();
+    if (dataDate != null && dataDate.trim().isNotEmpty && dataDate == today.date) {
+      return photoUrl;
+    }
+    return null;
+  }
+
   Future<void> _handleNotificationTap(NotificationItemModel item) async {
     if (!item.isRead) {
       setState(() {
@@ -190,6 +214,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
             checkInTime: _formatCheckInTimeWib(item.data?['check_in_at']),
             locationText: AuthService.instance.schoolConfig.schoolName,
             note: item.body,
+            photoUrl: _resolveNotificationPhotoUrl(item),
             isSuccessStatus: item.type == 'attendance_recorded',
           ),
         ),

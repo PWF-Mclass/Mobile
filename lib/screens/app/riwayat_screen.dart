@@ -191,6 +191,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
       statusBg,
       dayItem.status == 'sakit' || dayItem.status == 'izin',
       kategori,
+      dayItem.photoUrl,
     );
   }
 
@@ -551,6 +552,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
               checkInTime: checkInTimeText,
               locationText: AuthService.instance.schoolConfig.schoolName,
               note: today?.lateReason ?? subInfo,
+              photoUrl: today?.photoUrl,
               isSuccessStatus: !isAuth || today?.status == 'hadir',
             ),
           ),
@@ -797,6 +799,7 @@ class _RiwayatScreenState extends State<RiwayatScreen> {
                           note: item.statusDetail.isNotEmpty
                               ? item.statusDetail
                               : null,
+                          photoUrl: item.photoUrl,
                           isSuccessStatus:
                               item.status == 'Tepat Waktu' ||
                               item.status == 'Hadir',
@@ -1186,6 +1189,7 @@ class _RiwayatItem {
   final Color statusBg;
   final bool hasAttachment;
   final String kategori;
+  final String? photoUrl;
 
   _RiwayatItem(
     this.day,
@@ -1198,6 +1202,7 @@ class _RiwayatItem {
     this.statusBg,
     this.hasAttachment, [
     this.kategori = '',
+    this.photoUrl,
   ]);
 }
 

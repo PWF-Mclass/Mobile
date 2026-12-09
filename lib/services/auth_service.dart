@@ -247,6 +247,7 @@ class TodayAttendanceStatusData {
     this.lateMinutes,
     this.lateReason,
     this.lateNote,
+    this.photoUrl,
   });
 
   factory TodayAttendanceStatusData.fromJson(Map<String, dynamic> json) {
@@ -271,6 +272,7 @@ class TodayAttendanceStatusData {
       lateMinutes: (record?['late_minutes'] as num?)?.toInt(),
       lateReason: record?['late_reason']?.toString(),
       lateNote: record?['late_note']?.toString(),
+      photoUrl: record?['photo_url']?.toString(),
     );
   }
 
@@ -287,6 +289,7 @@ class TodayAttendanceStatusData {
   final int? lateMinutes;
   final String? lateReason;
   final String? lateNote;
+  final String? photoUrl;
 
   bool get hasCheckedIn => status == 'hadir' || status == 'terlambat';
 
@@ -616,6 +619,7 @@ class MonthlyAttendanceDayItem {
     this.checkInAt,
     this.lateMinutes,
     this.lateReason,
+    this.photoUrl,
   });
 
   factory MonthlyAttendanceDayItem.fromJson(Map<String, dynamic> json) {
@@ -626,6 +630,7 @@ class MonthlyAttendanceDayItem {
       lateMinutes: (json['late_minutes'] as num?)?.toInt(),
       lateReason: json['late_reason']?.toString(),
       note: (json['note'] ?? '').toString(),
+      photoUrl: json['photo_url']?.toString(),
     );
   }
 
@@ -635,6 +640,7 @@ class MonthlyAttendanceDayItem {
   final int? lateMinutes;
   final String? lateReason;
   final String note;
+  final String? photoUrl;
 
   String get statusLabel {
     switch (status) {
